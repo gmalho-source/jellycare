@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation'
 import type { ReactNode } from 'react'
 import { Brand } from './brand'
 import { Icone } from './icons'
+import { InstalarApp } from './instalar-app'
 import { RailContagem, RailGrupo, RailLink, RailList } from './rail'
 import type { ResumoVigia } from '@/lib/scheduler-health'
 
@@ -38,6 +39,12 @@ export interface SiteNaBarra {
  * fica **no fundo do ecrã**: um menu no topo obriga a mão a subir o
  * telemóvel inteiro a cada mudança de secção, e num painel que se consulta de
  * pé isso é a diferença entre olhar e não olhar.
+ *
+ * Dentro de um site, a barra de cima do telemóvel troca a marca por
+ * «‹ Sites» e o nome do site. Antes o caminho de volta era uma seta sozinha
+ * na ponta da barra do fundo: pequena, sem palavra, e encostada à borda onde
+ * o iPhone lê o gesto de recuar. Na app instalada não há botão de recuar do
+ * browser, e essa seta era a única saída.
  *
  * A pastilha do vigia é opcional de propósito. Um agendador parado é falha
  * nossa, não do site do cliente — é a mesma regra que já esconde a faixa de
@@ -80,17 +87,40 @@ export function Shell({
           Sem isto, numa página mais alta do que o ecrã o escuro acabava a
           meio e o resto da coluna ficava com o papel do conteúdo. */}
       <div className="bg-shell lg:w-[16.5rem] lg:shrink-0">
-        <aside className="lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col">
-          <div className="flex items-center gap-3 px-4 py-3.5 lg:px-5 lg:py-5">
-            <Link href={inicio.href} className="flex min-w-0 items-center">
+        <aside className="pt-[env(safe-area-inset-top)] lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:pt-0">
+          <div className="flex items-center gap-2 px-4 py-3 lg:gap-3 lg:px-5 lg:py-5">
+            {/* Dentro de um site, no telemóvel, a marca dá lugar ao caminho de
+                volta com nome, e ao nome do site onde se está. */}
+            <Link
+              href={inicio.href}
+              className={`min-w-0 items-center ${ativo ? 'hidden lg:flex' : 'flex'}`}
+            >
               <Brand />
             </Link>
+
+            {ativo && (
+              <>
+                <Link
+                  href={inicio.href}
+                  className="flex min-h-11 shrink-0 items-center gap-1 rounded-xl bg-shell-raised pl-2 pr-3 text-sm font-semibold text-white hover:bg-shell-line lg:hidden"
+                >
+                  <Icone nome="voltar" className="h-4 w-4" />
+                  {inicio.label}
+                </Link>
+                <span className="min-w-0 truncate text-sm font-medium text-shell-text lg:hidden">
+                  {ativo.label}
+                </span>
+              </>
+            )}
 
             <span className="flex-1" />
 
             {/* No telemóvel o vigia cabe numa pastilha de duas palavras; a
-                caixa inteira fica no fundo da coluna, no ecrã largo. */}
-            {vigia && <VigiaCompacto vigia={vigia} />}
+                caixa inteira fica no fundo da coluna, no ecrã largo. Dentro
+                de um site o espaço é do nome, e a pastilha fica só no ponto. */}
+            {vigia && <VigiaCompacto vigia={vigia} soPonto={ativo !== undefined} />}
+
+            <InstalarApp />
 
             <form action={sair} className="lg:hidden">
               <button
@@ -104,7 +134,7 @@ export function Shell({
           </div>
 
           {/* Coluna no ecrã largo, barra fixa no fundo no telemóvel. */}
-          <div className="fixed inset-x-0 bottom-0 z-40 border-t border-shell-line bg-shell pb-[env(safe-area-inset-bottom)] lg:static lg:z-auto lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:border-t-0 lg:pb-0">
+          <div className="fixed inset-x-0 bottom-0 z-40 border-t border-shell-line bg-shell pb-[max(env(safe-area-inset-bottom),0.5rem)] lg:static lg:z-auto lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:border-t-0 lg:pb-0">
             {ativo ? (
               <RailDoSite site={ativo} inicio={inicio} />
             ) : (
@@ -135,7 +165,7 @@ export function Shell({
 
       {/* O espaço em baixo é para a barra fixa: sem ele, o fim da página fica
           por trás do menu e ninguém chega ao último cartão. */}
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-6 sm:px-6 sm:pt-8 lg:px-8 lg:pb-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-32 pt-6 sm:px-6 sm:pt-8 lg:px-8 lg:pb-8">
         {children}
       </main>
     </div>
@@ -213,16 +243,6 @@ function RailDoSite({ site, inicio }: { site: SiteNaBarra; inicio: ItemRail }) {
       </div>
 
       <RailList>
-        <li className="lg:hidden">
-          <Link
-            href={inicio.href}
-            aria-label={inicio.label}
-            className="flex h-11 w-11 items-center justify-center rounded-xl text-shell-text hover:bg-shell-raised hover:text-white"
-          >
-            <Icone nome="voltar" className="h-4 w-4" />
-          </Link>
-        </li>
-
         <RailGrupo>{site.label}</RailGrupo>
 
         {site.seccoes.map((seccao) => (
@@ -248,13 +268,21 @@ function Ponto({ vigia }: { vigia: ResumoVigia }) {
   )
 }
 
-function VigiaCompacto({ vigia }: { vigia: ResumoVigia }) {
+function VigiaCompacto({ vigia, soPonto = false }: { vigia: ResumoVigia; soPonto?: boolean }) {
+  const texto = vigia.estado === 'ok' ? 'A vigiar' : 'Ver aviso'
   return (
-    <span className="flex items-center gap-2 rounded-full border border-shell-line bg-shell-raised px-3 py-1.5 lg:hidden">
+    <span
+      title={soPonto ? texto : undefined}
+      className={`flex shrink-0 items-center gap-2 rounded-full border border-shell-line bg-shell-raised py-1.5 lg:hidden ${
+        soPonto ? 'px-2.5' : 'px-3'
+      }`}
+    >
       <Ponto vigia={vigia} />
-      <span className="text-xs font-semibold text-white">
-        {vigia.estado === 'ok' ? 'A vigiar' : 'Ver aviso'}
-      </span>
+      {soPonto ? (
+        <span className="sr-only">{texto}</span>
+      ) : (
+        <span className="text-xs font-semibold text-white">{texto}</span>
+      )}
     </span>
   )
 }
