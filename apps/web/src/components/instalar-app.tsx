@@ -161,7 +161,7 @@ export function InstalarApp() {
             aria-modal="true"
             aria-labelledby="instalar-app-titulo"
             onClick={(evento) => evento.stopPropagation()}
-            className="w-full rounded-t-3xl bg-white px-[max(env(safe-area-inset-left),1.5rem)] pb-[max(env(safe-area-inset-bottom),1.5rem)] pt-6 text-ink-900 shadow-2xl"
+            className="w-full rounded-t-3xl bg-white pl-[max(env(safe-area-inset-left),1.5rem)] pr-[max(env(safe-area-inset-right),1.5rem)] pb-[max(env(safe-area-inset-bottom),1.5rem)] pt-6 text-ink-900 shadow-2xl"
           >
             <div className="flex items-start gap-4">
               <img src="/icons/icon-192.png" alt="" className="h-14 w-14 shrink-0 rounded-2xl" />

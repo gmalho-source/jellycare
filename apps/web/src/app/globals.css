@@ -69,16 +69,39 @@ body {
   background: var(--color-ink-50);
   color: var(--color-ink-900);
   font-family: var(--font-sans);
-  /* As margens de segurança do iPhone e do iPad (entalhe, barra de estado,
-     indicador do fundo). Com `viewport-fit=cover` a página vai até às
-     bordas físicas do ecrã, e são estas margens que a afastam do que o
-     sistema desenha por cima. Num browser normal valem zero, exceto as
-     laterais em modo horizontal, que são justamente as que se querem.
-     Aplicadas no body, valem para todas as páginas — painel, portal, login e
-     documentos legais — e não só para a moldura. */
+}
+
+/* As margens de segurança do iPhone e do iPad (entalhe, barra de estado,
+   indicador do fundo). Com `viewport-fit=cover` a página vai até às bordas
+   físicas do ecrã; num browser normal estas margens valem zero, exceto as
+   laterais em modo horizontal.
+
+   Não ficam no body. Lá empurravam também os fundos — uma faixa clara ao lado
+   da barra escura em modo horizontal — e somavam-se às alturas de ecrã
+   inteiro, fazendo rolar páginas curtas. Cada superfície (moldura, login,
+   documentos legais) leva-as por dentro, com `safe-*`: o fundo vai até à
+   borda, o conteúdo afasta-se dela. */
+@utility safe-pt {
   padding-top: env(safe-area-inset-top);
-  padding-left: env(safe-area-inset-left);
-  padding-right: env(safe-area-inset-right);
+}
+@utility safe-pb {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@utility safe-px {
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
+}
+/* A mesma coisa com 24px de mínimo, para `sm:` — um iPhone deitado tem mais
+   de 640px de largura, e um `sm:px-6` simples deitava fora o entalhe. */
+@utility safe-px-6 {
+  padding-left: max(1.5rem, env(safe-area-inset-left));
+  padding-right: max(1.5rem, env(safe-area-inset-right));
+}
+
+/* Uma âncora (`#secção`) não pode ficar por baixo da faixa escura que tapa a
+   barra de estado da app instalada. Soma-se ao `scroll-mt` de cada secção. */
+html {
+  scroll-padding-top: env(safe-area-inset-top);
 }
 
 /* Severidades. Cada uma tem cor própria e constante em toda a aplicação: se o

@@ -87,11 +87,12 @@ export function Shell({
           Sem isto, numa página mais alta do que o ecrã o escuro acabava a
           meio e o resto da coluna ficava com o papel do conteúdo. */}
       <div className="bg-shell lg:w-[16.5rem] lg:shrink-0">
-        {/* A margem de cima já vem do body; aqui só se desconta da altura
-            da coluna fixa no ecrã largo, para o iPad aberto do ecrã
-            principal não pôr o fundo da coluna por baixo do indicador. */}
-        <aside className="lg:sticky lg:top-[env(safe-area-inset-top)] lg:flex lg:h-[calc(100vh-env(safe-area-inset-top))] lg:flex-col lg:pb-[env(safe-area-inset-bottom)]">
-          <div className="flex items-center gap-2 px-4 py-3 lg:gap-3 lg:px-5 lg:py-5">
+        {/* O fundo escuro vai até às bordas; o conteúdo afasta-se da barra
+            de estado, do entalhe e do indicador (ver `safe-*` em
+            globals.css). No iPad aberto do ecrã principal, a coluna fixa
+            mantém o fundo atrás da barra de estado e o conteúdo abaixo dela. */}
+        <aside className="safe-pt lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:safe-pb">
+          <div className="safe-px flex items-center gap-2 py-3 lg:gap-3 lg:px-5 lg:py-5">
             {/* Dentro de um site, no telemóvel, a marca dá lugar ao caminho de
                 volta com nome. */}
             <Link
@@ -166,7 +167,7 @@ export function Shell({
 
       {/* O espaço em baixo é para a barra fixa: sem ele, o fim da página fica
           por trás do menu e ninguém chega ao último cartão. */}
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-32 pt-6 sm:px-6 sm:pt-8 lg:px-8 lg:pb-8">
+      <main className="safe-px mx-auto w-full max-w-6xl flex-1 pb-32 pt-6 sm:safe-px-6 sm:pt-8 lg:px-8 lg:pb-8 lg:pt-[calc(2rem+env(safe-area-inset-top))]">
         {children}
       </main>
     </div>

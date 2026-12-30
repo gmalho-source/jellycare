@@ -16,9 +16,10 @@ export default function LegalLayout({ children }: { children: ReactNode }) {
   return (
     <>
       <FontPreload hrefs={FONTES_PORTAL} />
-      <div className="tema-jelly min-h-screen bg-ink-50">
-        <header className="bg-ink-900">
-          <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+      <div className="tema-jelly safe-pb min-h-screen bg-ink-50">
+        {/* O cabeçalho escuro leva a margem da barra de estado por dentro. */}
+        <header className="safe-pt bg-ink-900">
+          <div className="safe-px mx-auto flex max-w-3xl items-center justify-between gap-3 py-3.5 sm:safe-px-6">
             <Link href="/" className="flex min-w-0 items-center gap-2.5" prefetch={false}>
               <Brand />
             </Link>
@@ -33,7 +34,7 @@ export default function LegalLayout({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6">{children}</main>
+        <main className="safe-px mx-auto max-w-3xl py-8 sm:safe-px-6">{children}</main>
       </div>
     </>
   )
