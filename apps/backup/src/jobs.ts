@@ -143,8 +143,8 @@ export async function cleanOrphanWorkDirs(deps: BackupDeps): Promise<string[]> {
  * A verificação e a escrita estão na mesma transação, com a linha do alvo
  * trancada (`FOR UPDATE`): uma remoção que chegue a meio espera pelo fim
  * desta escrita e fecha o que ela gravou, ou chegou antes e aqui já não há
- * alvo. A remoção no painel tranca o alvo primeiro, pela mesma ordem, para as
- * duas nunca se bloquearem uma à outra.
+ * alvo. Tranca-se sempre o site e depois o alvo, a mesma ordem da remoção de
+ * um alvo no painel e da remoção de um site, para nunca se bloquearem.
  *
  * Devolve `false` quando o alvo já não existe.
  */
@@ -157,6 +157,16 @@ async function registarFinding(
   startedAt: Date,
 ): Promise<boolean> {
   return deps.db.transaction(async (tx) => {
+    // Primeiro o site, depois o alvo — a ordem em que o Postgres os tranca
+    // quando um site é apagado (o site, e em cascata os alvos). Na ordem
+    // inversa, gravar aqui enquanto alguém apaga o site deixava as duas
+    // transações à espera uma da outra.
+    const [site] = await tx
+      .select({ id: schema.sites.id })
+      .from(schema.sites)
+      .where(eq(schema.sites.id, target.siteId))
+      .for('key share')
+    if (!site) return false
     const [alvo] = await tx
       .select({ id: schema.backupTargets.id })
       .from(schema.backupTargets)
@@ -209,8 +219,9 @@ export async function runDueBackup(deps: BackupDeps): Promise<StepResult> {
   const runId = linha!.id
   const inicio = Date.now()
 
+  let resultado: Awaited<ReturnType<typeof runBackup>>
   try {
-    const resultado = await runBackup(jobFor(deps, target))
+    resultado = await runBackup(jobFor(deps, target))
     const fim = deps.now?.() ?? new Date()
     await deps.db
       .update(schema.backupRuns)
@@ -230,13 +241,6 @@ export async function runDueBackup(deps: BackupDeps): Promise<StepResult> {
         .set({ nextRestoreTestAt: nextRestoreTest(fim, true) })
         .where(eq(schema.backupTargets.id, target.id))
     }
-    await registarFinding(deps, target, BACKUP_CHECK_TYPE, {
-      status: 'ok',
-      findings: [],
-      metrics: { bytesAdded: resultado.bytesAdded, totalBytes: resultado.totalBytes },
-      durationMs: Date.now() - inicio,
-    }, 2, now)
-    return { target: target.id, kind: 'backup', status: 'ok' }
   } catch (error) {
     const erro = mensagem(error)
     await deps.db
@@ -262,6 +266,21 @@ export async function runDueBackup(deps: BackupDeps): Promise<StepResult> {
     }, 2, now)
     return { target: target.id, kind: 'backup', status: 'failed' }
   }
+
+  // Fora do try de propósito: a cópia está feita e registada como boa. Uma
+  // falha a gravar o finding (um bloqueio com a remoção do site, por
+  // exemplo) não a pode reescrever como falhada nem abrir `backup_failed`.
+  try {
+    await registarFinding(deps, target, BACKUP_CHECK_TYPE, {
+      status: 'ok',
+      findings: [],
+      metrics: { bytesAdded: resultado.bytesAdded, totalBytes: resultado.totalBytes },
+      durationMs: Date.now() - inicio,
+    }, 2, now)
+  } catch (error) {
+    console.warn(`[backup] ${target.id}: cópia feita, mas o estado do problema não foi atualizado:`, mensagem(error))
+  }
+  return { target: target.id, kind: 'backup', status: 'ok' }
 }
 
 /** Corre o restauro de teste de um alvo vencido, se houver. */
