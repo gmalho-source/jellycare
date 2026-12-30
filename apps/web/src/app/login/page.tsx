@@ -28,7 +28,10 @@ export default async function LoginPage() {
     <>
       <FontPreload hrefs={FONTES_PORTAL_CORPO} />
       <div className="tema-jelly">
-        <div className="flex min-h-screen items-center justify-center bg-ink-900 px-6 py-12">
+        {/* As margens de segurança por dentro do fundo escuro: na app
+            instalada o login não fica por baixo da barra de estado nem do
+            entalhe, e o escuro continua a ir até às bordas. */}
+        <div className="flex min-h-screen items-center justify-center bg-ink-900 px-6 py-12 pb-[max(3rem,env(safe-area-inset-bottom))] pl-[max(1.5rem,env(safe-area-inset-left))] pr-[max(1.5rem,env(safe-area-inset-right))] pt-[max(3rem,env(safe-area-inset-top))]">
           <div className="w-full max-w-sm">
             <div className="mb-8 flex flex-col items-center text-center">
               <Brand className="h-9" />
