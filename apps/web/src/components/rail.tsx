@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { Icone } from './icons'
 
 /**
@@ -13,14 +13,36 @@ import { Icone } from './icons'
  * cabem em 390px e empilhá-las empurrava o conteúdo para fora do primeiro
  * ecrã.
  *
- * O que está aqui dentro muda com a rota: a lista dos sites na raiz, as
- * secções do site quando se está dentro de um. Quem decide é a rota paralela
- * `@rail`, não este componente.
+ * No telemóvel, três cuidados para o polegar acertar:
+ *
+ * - margem de 16px nas pontas e espaço entre ligações. Encostado à borda, um
+ *   toque na primeira ligação cai no gesto de recuar do iPhone;
+ * - alvos de 48px de altura e o fundo afastado do indicador do iPhone
+ *   (ver a moldura);
+ * - a secção ativa é trazida para o meio da faixa a cada mudança de página.
+ *   Sem isso, a quinta secção abria e o realce ficava fora do ecrã, à
+ *   direita — e as vizinhas, que são o próximo toque, encostadas à borda.
  */
 export function RailList({ children }: { children: ReactNode }) {
+  const lista = useRef<HTMLUListElement>(null)
+  const pathname = usePathname()
+
+  useEffect(() => {
+    const ul = lista.current
+    // No ecrã largo a lista é uma coluna e não rola na horizontal.
+    if (!ul || ul.scrollWidth <= ul.clientWidth) return
+    const ativo = ul.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!ativo) return
+    const item = ativo.closest('li') ?? ativo
+    ul.scrollLeft = item.offsetLeft - (ul.clientWidth - item.offsetWidth) / 2
+  }, [pathname])
+
   return (
     <nav>
-      <ul className="flex gap-1 overflow-x-auto px-3 py-2 lg:flex-col lg:gap-0.5 lg:overflow-visible lg:px-2 lg:py-0">
+      <ul
+        ref={lista}
+        className="flex snap-x snap-proximity scroll-px-4 gap-1.5 overflow-x-auto px-4 pb-1 pt-2.5 [scrollbar-width:none] lg:snap-none lg:flex-col lg:gap-0.5 lg:overflow-visible lg:px-2 lg:py-0"
+      >
         {children}
       </ul>
     </nav>
@@ -60,11 +82,11 @@ export function RailLink({
   const ativo = exato ? pathname === href : pathname === href || pathname.startsWith(`${href}/`)
 
   return (
-    <li>
+    <li className="snap-start lg:snap-align-none">
       <Link
         href={href}
         aria-current={ativo ? 'page' : undefined}
-        className={`relative flex min-h-11 items-center gap-2.5 whitespace-nowrap rounded-xl px-3 text-sm font-medium ${
+        className={`relative flex min-h-12 items-center gap-2.5 whitespace-nowrap rounded-xl px-3.5 text-sm font-medium lg:min-h-11 lg:px-3 ${
           ativo
             ? 'bg-shell-raised text-white'
             : 'text-shell-text hover:bg-shell-raised hover:text-white'
