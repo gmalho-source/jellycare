@@ -124,6 +124,15 @@ export async function deleteBackupTargetAction(formData: FormData): Promise<void
   if (!siteId || !(await siteGerivel(siteId)).ok) return
   const db = getDb()
   await db.transaction(async (tx) => {
+    // O alvo é trancado primeiro, pela mesma ordem que o worker usa ao gravar
+    // um resultado (ver `registarFinding` em apps/backup): uma cópia que
+    // termine agora espera por esta remoção, ou já gravou e o que gravou é
+    // fechado a seguir. Na ordem inversa, as duas podiam bloquear-se.
+    await tx
+      .select({ id: schema.backupTargets.id })
+      .from(schema.backupTargets)
+      .where(eq(schema.backupTargets.id, targetId))
+      .for('update')
     await tx
       .update(schema.findings)
       .set({ state: 'resolved', resolvedAt: new Date(), occurrences: 0 })

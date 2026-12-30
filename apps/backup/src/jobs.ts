@@ -133,6 +133,21 @@ export async function cleanOrphanWorkDirs(deps: BackupDeps): Promise<string[]> {
   return apagados
 }
 
+/**
+ * Grava o resultado nos findings do site — se o alvo ainda existir.
+ *
+ * Uma cópia pode durar horas, e alguém pode remover o alvo no painel
+ * entretanto. A remoção fecha os problemas dele; gravar um resultado depois
+ * disso reabria-os, sem nenhuma execução futura que os voltasse a fechar.
+ *
+ * A verificação e a escrita estão na mesma transação, com a linha do alvo
+ * trancada (`FOR UPDATE`): uma remoção que chegue a meio espera pelo fim
+ * desta escrita e fecha o que ela gravou, ou chegou antes e aqui já não há
+ * alvo. A remoção no painel tranca o alvo primeiro, pela mesma ordem, para as
+ * duas nunca se bloquearem uma à outra.
+ *
+ * Devolve `false` quando o alvo já não existe.
+ */
 async function registarFinding(
   deps: BackupDeps,
   target: Target,
@@ -140,32 +155,26 @@ async function registarFinding(
   outcome: CheckOutcome,
   confirmationsRequired: number,
   startedAt: Date,
-) {
-  await recordCheckRun(deps.db, {
-    siteId: target.siteId,
-    checkType,
-    outcome,
-    confirmationsRequired,
-    // O dono dos findings é o alvo: ver o comentário do topo.
-    region: target.id,
-    startedAt,
-    now: deps.now?.() ?? new Date(),
+): Promise<boolean> {
+  return deps.db.transaction(async (tx) => {
+    const [alvo] = await tx
+      .select({ id: schema.backupTargets.id })
+      .from(schema.backupTargets)
+      .where(eq(schema.backupTargets.id, target.id))
+      .for('update')
+    if (!alvo) return false
+    await recordCheckRun(tx as unknown as Database, {
+      siteId: target.siteId,
+      checkType,
+      outcome,
+      confirmationsRequired,
+      // O dono dos findings é o alvo: ver o comentário do topo.
+      region: target.id,
+      startedAt,
+      now: deps.now?.() ?? new Date(),
+    })
+    return true
   })
-}
-
-/**
- * O alvo ainda existe? Uma cópia pode durar horas, e alguém pode remover o
- * alvo no painel entretanto. Remover fecha os problemas dele; gravar um
- * resultado depois disso reabria-os, sem nenhuma execução futura que os
- * voltasse a fechar.
- */
-async function alvoExiste(deps: BackupDeps, targetId: string): Promise<boolean> {
-  const [linha] = await deps.db
-    .select({ id: schema.backupTargets.id })
-    .from(schema.backupTargets)
-    .where(eq(schema.backupTargets.id, targetId))
-    .limit(1)
-  return linha !== undefined
 }
 
 export type StepResult = { target: string; kind: 'backup' | 'restore_test'; status: 'ok' | 'failed' } | null
@@ -221,7 +230,7 @@ export async function runDueBackup(deps: BackupDeps): Promise<StepResult> {
         .set({ nextRestoreTestAt: nextRestoreTest(fim, true) })
         .where(eq(schema.backupTargets.id, target.id))
     }
-    if (await alvoExiste(deps, target.id)) await registarFinding(deps, target, BACKUP_CHECK_TYPE, {
+    await registarFinding(deps, target, BACKUP_CHECK_TYPE, {
       status: 'ok',
       findings: [],
       metrics: { bytesAdded: resultado.bytesAdded, totalBytes: resultado.totalBytes },
@@ -236,7 +245,7 @@ export async function runDueBackup(deps: BackupDeps): Promise<StepResult> {
       .where(eq(schema.backupRuns.id, runId))
     // Um run «ok» com o finding: a verificação correu e observou a falha.
     // Um run falhado não abriria nem fecharia nada.
-    if (await alvoExiste(deps, target.id)) await registarFinding(deps, target, BACKUP_CHECK_TYPE, {
+    await registarFinding(deps, target, BACKUP_CHECK_TYPE, {
       status: 'ok',
       findings: [
         {
@@ -326,10 +335,6 @@ export async function runDueRestoreTest(deps: BackupDeps): Promise<StepResult> {
       .update(schema.backupTargets)
       .set({ nextRestoreTestAt: nextRestoreTest(now) })
       .where(eq(schema.backupTargets.id, target.id))
-  }
-
-  if (!(await alvoExiste(deps, target.id))) {
-    return { target: target.id, kind: 'restore_test', status: erro ? 'failed' : 'ok' }
   }
 
   await registarFinding(deps, target, RESTORE_CHECK_TYPE, {
