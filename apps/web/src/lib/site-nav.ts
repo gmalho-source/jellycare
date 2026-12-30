@@ -24,7 +24,9 @@ export const SITE_SECTIONS: SiteSection[] = [
   { slug: 'seguranca', label: 'Verificações' },
   { slug: 'formularios', label: 'Formulários' },
   { slug: 'wordpress', label: 'WordPress', requiresConnector: true },
-  { slug: 'copias', label: 'Cópias de segurança', requiresConnector: true },
+  // Para todos os sites: os WordPress mostram as cópias da WP Umbrella, os
+  // outros as do worker de backups do Jellycare.
+  { slug: 'copias', label: 'Cópias de segurança' },
   { slug: 'relatorios', label: 'Relatórios' },
   { slug: 'definicoes', label: 'Definições' },
 ]

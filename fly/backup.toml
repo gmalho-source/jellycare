@@ -1,0 +1,23 @@
+# Worker de backups. Ver docs/backups.md.
+#
+# Primeiro deploy (uma vez):
+#   fly apps create jellycare-backup
+#   fly volumes create backup_data --size 20 --region fra -a jellycare-backup
+#   fly secrets set ... -a jellycare-backup   (lista em docs/backups.md)
+#   fly deploy -c fly/backup.toml
+app = "jellycare-backup"
+primary_region = "fra"
+
+[build]
+  dockerfile = "../apps/backup/Dockerfile"
+
+# Os espelhos dos sites vivem aqui, para cada cópia só descarregar o que
+# mudou. Perder o volume não perde cópias — essas estão no B2 —, só obriga a
+# primeira cópia seguinte a descarregar tudo outra vez.
+[mounts]
+  source = "backup_data"
+  destination = "/data"
+
+# Sem [http_service]: não serve pedidos, e não pode adormecer a meio de uma
+# cópia. Sem [[vm]], pela mesma razão do worker: o tamanho fica na máquina.
+#   fly machine update <id> --vm-cpus 1 --vm-memory 1024 -a jellycare-backup

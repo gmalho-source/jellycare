@@ -55,6 +55,28 @@ export const EXPLICACOES: Record<string, ExplicacaoParaCliente> = {
     oQueFazemos:
       'Acertamos a regra da firewall para deixar passar a nossa verificação, sem baixar a proteção contra o resto.',
   },
+  /* ---------------------------------------------------------------------- */
+  /* Cópias de segurança                                                    */
+  /* ---------------------------------------------------------------------- */
+
+  backup_failed: {
+    titulo: 'A cópia de segurança falhou',
+    oQueE:
+      'A cópia diária do site não foi feita em duas noites seguidas. As cópias anteriores continuam guardadas e intactas.',
+    porqueImporta:
+      'Enquanto não houver cópia nova, um problema grave no site — um ataque, um erro de atualização, um servidor perdido — só se recupera até à última cópia boa, e tudo o que mudou desde então perde-se.',
+    oQueFazemos:
+      'Vemos porque falhou — normalmente uma password mudada ou um acesso retirado no alojamento — e corrigimos. A cópia seguinte que funcione fecha este problema.',
+  },
+  backup_restore_failed: {
+    titulo: 'O restauro de teste da cópia falhou',
+    oQueE:
+      'Todos os meses restauramos a cópia mais recente para confirmar que está completa e se recupera. Desta vez a verificação encontrou um problema.',
+    porqueImporta:
+      'Uma cópia que não se consegue restaurar é o mesmo que não ter cópia, e só se descobriria no pior dia. É exatamente para isso que este teste existe.',
+    oQueFazemos:
+      'Investigamos de imediato, refazemos a cópia e repetimos o restauro até ficar conferido.',
+  },
   connection_refused: {
     titulo: 'O servidor recusou a ligação',
     oQueE: 'O servidor está de pé mas recusou atender o pedido.',
