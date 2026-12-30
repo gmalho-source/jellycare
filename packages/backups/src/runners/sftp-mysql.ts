@@ -54,7 +54,10 @@ export async function prepareSftpMysql(ctx: RunnerContext): Promise<Prepared> {
   if (!ctx.filesSourceOverride) await ensureKnownHosts(knownHosts, host, port)
 
   const filesDir = await ensureDir(join(stageDir, 'files'))
-  const origem = ctx.filesSourceOverride ?? `src:${(ctx.config.remotePath ?? '').replace(/^\/+/, '')}`
+  // O caminho vai tal como foi escrito: no rclone, `src:/home/u/site` é
+  // absoluto no servidor e `src:public_html` é relativo à pasta do
+  // utilizador. Tirar a barra trocava um pelo outro.
+  const origem = ctx.filesSourceOverride ?? `src:${ctx.config.remotePath ?? ''}`
   const env = ctx.filesSourceOverride
     ? {}
     : sftpRemoteEnv('src', {

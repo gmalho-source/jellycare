@@ -14,8 +14,11 @@ import {
   openSecrets,
   repositoryFor,
   repositoryPassword,
+  Restic,
+  repositoryMissing,
   runBackup,
   runRestoreTest,
+  tokenUserFor,
   sealSecrets,
   splitAndValidate,
 } from './index.js'
@@ -112,6 +115,17 @@ describe('segredos fora da linha de comandos', () => {
     expect(script).toContain(`--user='u'\\''1'`)
   })
 
+  it('o utilizador do token depende do serviço', () => {
+    expect(tokenUserFor('https://github.com/o/r.git')).toBe('x-access-token')
+    expect(tokenUserFor('https://gitlab.com/o/r.git')).toBe('oauth2')
+    expect(tokenUserFor('https://gitlab.empresa.pt/o/r.git')).toBe('oauth2')
+    expect(tokenUserFor('https://bitbucket.org/o/r.git')).toBe('x-token-auth')
+    expect(tokenUserFor('https://git.empresa.pt/o/r.git')).toBe('git')
+    expect(gitAuthEnv('t', 'https://gitlab.com/o/r.git').GIT_CONFIG_VALUE_0).toBe(
+      `Authorization: Basic ${Buffer.from('oauth2:t').toString('base64')}`,
+    )
+  })
+
   it('o token do Git vai no cabeçalho, por variável de ambiente', () => {
     const env = gitAuthEnv('abc')
     expect(env.GIT_CONFIG_VALUE_0).toBe(`Authorization: Basic ${Buffer.from('x-access-token:abc').toString('base64')}`)
@@ -187,6 +201,29 @@ describe.skipIf(!comFerramentas)('cópia e restauro a sério (restic local)', ()
     expect(teste.checks.map((c) => c.name).sort()).toEqual(['database', 'files', 'integrity'])
   }, 120_000)
 
+  it('um bucket vazio copia-se e o restauro de teste passa', async () => {
+    const vazio = join(base, 'bucket-vazio')
+    mkdirSync(vazio)
+    const alvo = job('pg-vazio', {
+      kind: 'postgres_bucket',
+      secrets: { databaseUrl: process.env.TEST_DATABASE_URL! },
+      filesSourceOverride: vazio,
+    })
+    const copia = await runBackup(alvo)
+    expect(copia.parts.find((p) => p.name === 'files')?.files).toBe(0)
+    const teste = await runRestoreTest(alvo, { fileCount: 0 })
+    expect(teste.checks.every((c) => c.ok)).toBe(true)
+  }, 120_000)
+
+  it('uma password errada num repositório que existe aparece como tal, sem init', async () => {
+    const certo = job('pg', { kind: 'postgres_bucket' })
+    const errado = new Restic(certo.location, 'password-errada')
+    const erro = await errado.ensure().then(() => null, (e: unknown) => e)
+    expect(erro).toBeTruthy()
+    expect(repositoryMissing(erro)).toBe(false)
+    expect(String((erro as Error).message)).toMatch(/wrong password|no key found/i)
+  }, 60_000)
+
   it('um dump que falha não chega ao repositório', async () => {
     const alvo = job('pg-falha', {
       kind: 'postgres_bucket',
@@ -211,8 +248,17 @@ describe.skipIf(!comFerramentas)('cópia e restauro a sério (restic local)', ()
     git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '--allow-empty', '-q', '-m', 'segundo')
     await runBackup(alvo)
 
-    const teste = await runRestoreTest(alvo)
-    expect(teste.checks.find((c) => c.name === 'repository')?.ok).toBe(true)
-    expect(teste.checks.every((c) => c.ok)).toBe(true)
+    // Em produção o worker não corre dentro de um repositório Git, e o
+    // `git bundle verify` recusa-se fora de um. Os testes correm dentro do
+    // repositório do Jellycare, o que escondia isso: aqui sai-se dele.
+    const antes = process.cwd()
+    process.chdir(mkdtempSync(join(tmpdir(), 'fora-de-repositorio-')))
+    try {
+      const teste = await runRestoreTest({ ...alvo, scratchDir: join(base, 'restauros') })
+      expect(teste.checks.find((c) => c.name === 'repository')?.ok).toBe(true)
+      expect(teste.checks.every((c) => c.ok)).toBe(true)
+    } finally {
+      process.chdir(antes)
+    }
   }, 120_000)
 })

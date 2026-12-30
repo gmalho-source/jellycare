@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BackupKind } from './kinds.js'
@@ -30,6 +30,12 @@ export interface BackupJob {
   workDir: string
   /** Ver `RunnerContext.filesSourceOverride`. */
   filesSourceOverride?: string
+  /**
+   * Onde o restauro de teste é feito. No worker, uma pasta do volume: o /tmp
+   * do disco da máquina é pequeno e um site grande enchia-o. Por omissão, o
+   * diretório temporário do sistema.
+   */
+  scratchDir?: string
 }
 
 export interface BackupOutcome {
@@ -103,12 +109,13 @@ export async function runRestoreTest(job: BackupJob, expected?: { fileCount?: nu
   const ultimo = snapshots.at(-1)
   if (!ultimo) throw new Error('Não há nenhuma cópia para restaurar.')
 
-  const destino = await mkdtemp(join(tmpdir(), 'jellycare-restauro-'))
+  const base = job.scratchDir ?? tmpdir()
+  await mkdir(base, { recursive: true })
+  const destino = await mkdtemp(join(base, 'restauro-'))
   const checks: RestoreTestOutcome['checks'] = []
   try {
     await restic.restore(ultimo.id, destino)
     const total = await measure(destino)
-    if (total.files === 0) throw new Error('O restauro não trouxe nenhum ficheiro.')
 
     const dump = join(destino, 'database', 'database.sql')
     if (existsSync(dump)) {
@@ -127,7 +134,9 @@ export async function runRestoreTest(job: BackupJob, expected?: { fileCount?: nu
     if (existsSync(ficheiros)) {
       const medidos = await measure(ficheiros)
       const esperados = expected?.fileCount
-      const ok = medidos.files > 0 && (esperados === undefined || medidos.files === esperados)
+      // Com o número da última cópia, tem de bater certo — zero incluído: um
+      // bucket vazio copia-se e restaura-se vazio. Sem ele, pelo menos um.
+      const ok = esperados === undefined ? medidos.files > 0 : medidos.files === esperados
       checks.push({
         name: 'files',
         ok,
@@ -139,8 +148,13 @@ export async function runRestoreTest(job: BackupJob, expected?: { fileCount?: nu
 
     const bundle = join(destino, 'repository', 'repository.bundle')
     if (existsSync(bundle)) {
+      // O `git bundle verify` exige estar dentro de um repositório. O worker
+      // não corre dentro de um, por isso a verificação faz-se num repositório
+      // vazio criado só para isto.
+      const vazio = join(destino, '.verificacao.git')
       try {
-        await run('git', ['bundle', 'verify', bundle], { timeoutMs: 30 * 60_000 })
+        await run('git', ['init', '--bare', '--quiet', vazio], { timeoutMs: 60_000 })
+        await run('git', ['-C', vazio, 'bundle', 'verify', bundle], { timeoutMs: 30 * 60_000 })
         checks.push({ name: 'repository', ok: true, detail: 'Repositório íntegro (git bundle verify).' })
       } catch (error) {
         checks.push({ name: 'repository', ok: false, detail: (error as Error).message })

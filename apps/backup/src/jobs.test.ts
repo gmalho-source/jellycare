@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generateBackupKeyPair, sealSecrets } from '@jellycare/backups'
 import { createDatabase, schema } from '@jellycare/db'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { failStaleRuns, runDueBackup, runDueRestoreTest, type BackupDeps } from './jobs.js'
+import { cleanOrphanWorkDirs, failStaleRuns, runDueBackup, runDueRestoreTest, type BackupDeps } from './jobs.js'
 
 function tem(comando: string): boolean {
   try {
@@ -135,16 +135,96 @@ describe.skipIf(!pronto)('worker de backups', () => {
     expect((await runDueBackup(semOrigem))?.status).toBe('ok')
     ;[finding] = await db.select().from(schema.findings).where(eq(schema.findings.siteId, siteId))
     expect(finding?.state).toBe('resolved')
+
+    await db.delete(schema.backupTargets).where(eq(schema.backupTargets.id, alvo!.id))
   }, 120_000)
 
-  it('uma tarefa que ficou a meio passa a falhada no arranque', async () => {
+  it('a cópia boa de um alvo não fecha o problema de outro alvo do mesmo site', async () => {
+    agora = new Date('2027-02-01T03:05:00Z')
+    const segredosMaus = sealSecrets(chaves.publicKey, { databaseUrl: 'postgres://x:y@127.0.0.1:1/nada' })
+    const [mau] = await db
+      .insert(schema.backupTargets)
+      .values({ siteId, kind: 'postgres_bucket', label: 'Mau', config: {}, sealedSecrets: segredosMaus })
+      .returning()
+    const semOrigem = { ...deps(), filesSourceOverride: undefined }
+    expect((await runDueBackup(semOrigem))?.status).toBe('failed')
+    agora = new Date('2027-02-02T03:05:00Z')
+    expect((await runDueBackup(semOrigem))?.status).toBe('failed')
+
+    // Um segundo alvo, do mesmo site, que copia bem.
+    const [bom] = await db
+      .insert(schema.backupTargets)
+      .values({
+        siteId, kind: 'git', label: 'Bom', config: { repoUrl: 'https://exemplo.pt/r.git' },
+        sealedSecrets: sealSecrets(chaves.publicKey, {}), nextBackupAt: agora,
+      })
+      .returning()
+    await db.update(schema.backupTargets).set({ enabled: false }).where(eq(schema.backupTargets.id, mau!.id))
+    expect((await runDueBackup(deps()))?.status).toBe('ok')
+
+    const [problema] = await db
+      .select()
+      .from(schema.findings)
+      .where(and(eq(schema.findings.siteId, siteId), eq(schema.findings.discriminator, mau!.id)))
+    expect(problema?.state).toBe('open')
+
+    await db.delete(schema.backupTargets).where(eq(schema.backupTargets.id, mau!.id))
+    await db.delete(schema.backupTargets).where(eq(schema.backupTargets.id, bom!.id))
+  }, 120_000)
+
+  it('um restauro falhado repete-se no dia seguinte e fica aberto até passar', async () => {
+    agora = new Date('2027-03-01T03:05:00Z')
+    // Sem nenhuma cópia, o restauro de teste falha de certeza.
+    const [alvo] = await db
+      .insert(schema.backupTargets)
+      .values({
+        siteId, kind: 'git', label: 'Sem cópias', config: { repoUrl: 'https://exemplo.pt/r.git' },
+        sealedSecrets: sealSecrets(chaves.publicKey, {}),
+        nextBackupAt: new Date('2027-04-01T00:00:00Z'), nextRestoreTestAt: agora,
+      })
+      .returning()
+
+    expect((await runDueRestoreTest(deps()))?.status).toBe('failed')
+    const [depois] = await db.select().from(schema.backupTargets).where(eq(schema.backupTargets.id, alvo!.id))
+    expect(depois!.nextRestoreTestAt?.toISOString()).toBe('2027-03-02T03:05:00.000Z')
+    const [problema] = await db
+      .select()
+      .from(schema.findings)
+      .where(and(eq(schema.findings.discriminator, alvo!.id), eq(schema.findings.code, 'backup_restore_failed')))
+    expect(problema?.state).toBe('open')
+
+    // Com uma cópia feita, o restauro do dia seguinte passa e fecha-o.
+    await db.update(schema.backupTargets).set({ nextBackupAt: agora }).where(eq(schema.backupTargets.id, alvo!.id))
+    expect((await runDueBackup(deps()))?.status).toBe('ok')
+    agora = new Date('2027-03-02T03:06:00Z')
+    expect((await runDueRestoreTest(deps()))?.status).toBe('ok')
+    const [fechado] = await db.select().from(schema.findings).where(eq(schema.findings.id, problema!.id))
+    expect(fechado?.state).toBe('resolved')
+
+    await db.delete(schema.backupTargets).where(eq(schema.backupTargets.id, alvo!.id))
+  }, 120_000)
+
+  it('no arranque, qualquer tarefa em curso passa a falhada, mesmo recente', async () => {
     const [alvo] = await db
       .insert(schema.backupTargets)
       .values({ siteId, kind: 'git', label: 'x', config: {}, sealedSecrets: 'v1.a.b.c.d', enabled: false })
       .returning()
     await db.insert(schema.backupRuns).values({
-      targetId: alvo!.id, siteId, kind: 'backup', status: 'running', startedAt: new Date(agora.getTime() - 9 * 3600_000),
+      targetId: alvo!.id, siteId, kind: 'backup', status: 'running', startedAt: new Date(Date.now() - 2 * 60_000),
     })
-    expect(await failStaleRuns(deps())).toBe(1)
+    expect(await failStaleRuns(deps())).toBeGreaterThanOrEqual(1)
+    const presos = await db
+      .select()
+      .from(schema.backupRuns)
+      .where(and(eq(schema.backupRuns.targetId, alvo!.id), eq(schema.backupRuns.status, 'running')))
+    expect(presos).toHaveLength(0)
+  })
+
+  it('os espelhos de alvos removidos saem do volume', async () => {
+    const orfao = join(deps().workRoot, '00000000-0000-4000-8000-000000000000')
+    mkdirSync(orfao, { recursive: true })
+    const apagados = await cleanOrphanWorkDirs(deps())
+    expect(apagados).toContain('00000000-0000-4000-8000-000000000000')
+    expect(existsSync(orfao)).toBe(false)
   })
 })

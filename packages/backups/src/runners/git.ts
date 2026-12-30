@@ -4,13 +4,32 @@ import { run } from '../process.js'
 import { ensureDir, measure, type Prepared, type RunnerContext } from './common.js'
 
 /**
+ * O utilizador que acompanha o token, conforme o serviço. Cada um tem o seu:
+ * o GitHub aceita `x-access-token`, o GitLab `oauth2`, o Bitbucket
+ * `x-token-auth`. Para outros servidores, `git`, que a maioria aceita com um
+ * token pessoal.
+ */
+export function tokenUserFor(repoUrl: string): string {
+  let host = ''
+  try {
+    host = new URL(repoUrl).hostname.toLowerCase()
+  } catch {
+    return 'git'
+  }
+  if (host === 'github.com' || host.endsWith('.github.com')) return 'x-access-token'
+  if (host === 'gitlab.com' || host.startsWith('gitlab.')) return 'oauth2'
+  if (host === 'bitbucket.org') return 'x-token-auth'
+  return 'git'
+}
+
+/**
  * O token vai na configuração do git por variáveis de ambiente
  * (`GIT_CONFIG_COUNT`…), e não no URL nem na linha de comandos.
  */
-export function gitAuthEnv(token?: string): Record<string, string> {
+export function gitAuthEnv(token?: string, repoUrl = 'https://github.com/'): Record<string, string> {
   const base = { GIT_TERMINAL_PROMPT: '0' }
   if (!token) return base
-  const basic = Buffer.from(`x-access-token:${token}`).toString('base64')
+  const basic = Buffer.from(`${tokenUserFor(repoUrl)}:${token}`).toString('base64')
   return {
     ...base,
     GIT_CONFIG_COUNT: '1',
@@ -29,7 +48,7 @@ export async function prepareGit(ctx: RunnerContext): Promise<Prepared> {
   const stageDir = await ensureDir(join(ctx.workDir, 'stage'))
   const repoDir = await ensureDir(join(stageDir, 'repository'))
   const mirror = join(ctx.workDir, 'mirror.git')
-  const env = gitAuthEnv(ctx.secrets.token)
+  const env = gitAuthEnv(ctx.secrets.token, ctx.config.repoUrl)
   const url = ctx.filesSourceOverride ?? ctx.config.repoUrl ?? ''
 
   if (existsSync(mirror)) {

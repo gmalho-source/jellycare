@@ -14,6 +14,13 @@ Umbrella e aparecem na mesma secção do painel.
 Os construtores (Webflow, Wix, Shopify) ficam de fora: não dão uma exportação
 completa.
 
+**Pasta do site (SFTP).** Escreve-se como o servidor a vê: `public_html` é
+relativa à pasta do utilizador, `/home/utilizador/site` é absoluta.
+
+**Token Git.** Só leitura do conteúdo. O utilizador que o acompanha escolhe-se
+pelo serviço: `x-access-token` no GitHub, `oauth2` no GitLab, `x-token-auth`
+no Bitbucket, `git` nos restantes.
+
 ## Como funciona
 
 - **Worker próprio** (`apps/backup`, app Fly `jellycare-backup`), separado do
@@ -24,16 +31,21 @@ completa.
   mudou sobe) e comprime. Um repositório por alvo, em
   `<bucket>/<site>/<alvo>`.
 - **Espelhos no volume** (`/data`): os ficheiros e o repositório Git ficam
-  espelhados no disco do worker, e cada noite só descarrega o que mudou.
+  espelhados no disco do worker, e cada noite só descarrega o que mudou. Os
+  espelhos de alvos removidos saem no arranque seguinte do worker.
 - **Retenção**: 7 diárias, 4 semanais, 12 mensais. Aplicada depois de cada
   cópia bem-sucedida, nunca antes.
 - **Restauro de teste mensal** (o primeiro, um dia depois da primeira cópia):
-  restaura o snapshot mais recente para uma pasta temporária e confere-o —
+  restaura o snapshot mais recente para uma pasta temporária no volume (não
+  no `/tmp` da máquina, que é pequeno) e confere-o —
   dump completo, com a marca de fim; número de ficheiros igual ao da cópia;
   `git bundle verify`; e `restic check` a ler 5% dos dados no bucket.
-- **Problemas do site**: duas cópias seguidas falhadas abrem `backup_failed`;
-  um restauro de teste falhado abre `backup_restore_failed`. Aparecem em
-  «Problemas» e no relatório, e a cópia seguinte que funcione fecha-os.
+- **Problemas do site**: duas cópias seguidas falhadas abrem `backup_failed`,
+  que a cópia seguinte bem feita fecha. Um restauro de teste falhado abre
+  `backup_restore_failed` e repete-se no dia seguinte, até passar; só um
+  restauro bem feito o fecha. Cada problema pertence ao seu alvo: num site com
+  dois alvos, a cópia boa de um não fecha o problema do outro. Remover um alvo
+  no painel fecha os problemas dele. Aparecem em «Problemas» e no relatório.
 
 ### Credenciais dos clientes
 

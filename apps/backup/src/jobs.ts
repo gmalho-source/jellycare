@@ -3,6 +3,7 @@ import {
   nextDailyRun,
   nextRestoreTest,
   openSecrets,
+  removeWorkDir,
   repositoryFor,
   repositoryPassword,
   runBackup,
@@ -11,7 +12,9 @@ import {
 } from '@jellycare/backups'
 import type { CheckOutcome } from '@jellycare/core'
 import { recordCheckRun, schema, type Database } from '@jellycare/db'
-import { and, desc, eq, isNull, lt, lte, or } from 'drizzle-orm'
+import { and, desc, eq, isNull, lte, or } from 'drizzle-orm'
+import { existsSync } from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /**
@@ -25,10 +28,15 @@ import { join } from 'node:path'
  *
  * - `backup_runs`, o histórico que o painel e o relatório mostram;
  * - os findings do site, pelo mesmo `recordCheckRun` das verificações: duas
- *   cópias seguidas falhadas abrem `backup_failed`, um restauro de teste
- *   falhado abre `backup_restore_failed`, e a cópia seguinte que funcione
- *   fecha-os. É assim que uma cópia parada aparece em «Problemas» e no
- *   relatório, como qualquer outro problema do site.
+ *   cópias seguidas falhadas abrem `backup_failed`, que a cópia seguinte bem
+ *   feita fecha; um restauro de teste falhado abre `backup_restore_failed`,
+ *   que só um restauro de teste bem feito fecha — repetido no dia seguinte,
+ *   e não ao fim de um mês. É assim que uma cópia parada aparece em
+ *   «Problemas» e no relatório, como qualquer outro problema do site.
+ *
+ * Cada finding pertence ao seu alvo (`evidence.region` e a «região» do run
+ * são o id do alvo; ver `findingRegion` em `@jellycare/core`). Sem isso, a
+ * cópia bem feita de um alvo fechava o problema de outro alvo do mesmo site.
  */
 
 export interface BackupDeps {
@@ -53,8 +61,8 @@ export interface BackupDeps {
 export const BACKUP_CHECK_TYPE = 'backup'
 export const RESTORE_CHECK_TYPE = 'backup_restore'
 
-/** Mais do que isto em `running` é um worker que morreu a meio. */
-const RUN_STALE_MS = 8 * 60 * 60_000
+/** Um restauro de teste falhado repete-se ao fim de um dia, até passar. */
+const RESTORE_RETRY_MS = 24 * 60 * 60_000
 
 type Target = typeof schema.backupTargets.$inferSelect
 
@@ -69,6 +77,10 @@ function jobFor(deps: BackupDeps, target: Target): BackupJob {
     location: repositoryFor(deps.repository, target.siteId, target.id),
     repositoryPassword: repositoryPassword(deps.masterKey, target.id),
     workDir: join(deps.workRoot, target.id),
+    // O restauro de teste vai para o volume e não para o /tmp do disco da
+    // máquina, que é pequeno: um site grande enchia-o e o restauro falhava
+    // por falta de espaço, com uma cópia perfeitamente boa.
+    scratchDir: join(deps.workRoot, '_restauros'),
     ...(deps.filesSourceOverride ? { filesSourceOverride: deps.filesSourceOverride } : {}),
   }
 }
@@ -77,20 +89,43 @@ function mensagem(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).slice(0, 1000)
 }
 
-/** No arranque: o que ficou em `running` de um worker anterior passa a falhado. */
+/**
+ * No arranque: tudo o que ficou em `running` passa a falhado.
+ *
+ * Há um só worker de backups e ele faz uma tarefa de cada vez, por isso, ao
+ * arrancar, nenhuma tarefa pode estar a correr de verdade — mesmo uma que
+ * tenha começado há dois minutos, antes de um deploy.
+ */
 export async function failStaleRuns(deps: BackupDeps): Promise<number> {
   const now = deps.now?.() ?? new Date()
   const linhas = await deps.db
     .update(schema.backupRuns)
     .set({ status: 'failed', finishedAt: now, error: 'O worker parou a meio desta tarefa.' })
-    .where(
-      and(
-        eq(schema.backupRuns.status, 'running'),
-        lt(schema.backupRuns.startedAt, new Date(now.getTime() - RUN_STALE_MS)),
-      ),
-    )
+    .where(eq(schema.backupRuns.status, 'running'))
     .returning({ id: schema.backupRuns.id })
   return linhas.length
+}
+
+/**
+ * Apaga do volume os espelhos de alvos que já não existem.
+ *
+ * O painel remove o alvo da base de dados mas não chega ao volume do worker;
+ * é aqui, no arranque, que os espelhos órfãos saem. As cópias no bucket
+ * ficam (ver `docs/backups.md`).
+ */
+export async function cleanOrphanWorkDirs(deps: BackupDeps): Promise<string[]> {
+  if (!existsSync(deps.workRoot)) return []
+  const alvos = new Set(
+    (await deps.db.select({ id: schema.backupTargets.id }).from(schema.backupTargets)).map((a) => a.id),
+  )
+  const apagados: string[] = []
+  for (const entrada of await readdir(deps.workRoot, { withFileTypes: true })) {
+    if (!entrada.isDirectory() || entrada.name.startsWith('_') || alvos.has(entrada.name)) continue
+    if (!/^[0-9a-f-]{36}$/.test(entrada.name)) continue
+    await removeWorkDir(join(deps.workRoot, entrada.name))
+    apagados.push(entrada.name)
+  }
+  return apagados
 }
 
 async function registarFinding(
@@ -106,7 +141,8 @@ async function registarFinding(
     checkType,
     outcome,
     confirmationsRequired,
-    region: 'backup',
+    // O dono dos findings é o alvo: ver o comentário do topo.
+    region: target.id,
     startedAt,
     now: deps.now?.() ?? new Date(),
   })
@@ -189,7 +225,7 @@ export async function runDueBackup(deps: BackupDeps): Promise<StepResult> {
           severity: 'high',
           title: `A cópia de segurança «${target.label}» falhou`,
           detail: erro,
-          evidence: { targetId: target.id, kind: target.kind },
+          evidence: { targetId: target.id, kind: target.kind, region: target.id },
         },
       ],
       metrics: {},
@@ -259,6 +295,15 @@ export async function runDueRestoreTest(deps: BackupDeps): Promise<StepResult> {
       .where(eq(schema.backupRuns.id, runId))
   }
 
+  if (erro) {
+    // Um restauro falhado não espera um mês: repete-se amanhã, e o problema
+    // fica aberto até um restauro passar.
+    await deps.db
+      .update(schema.backupTargets)
+      .set({ nextRestoreTestAt: new Date(now.getTime() + RESTORE_RETRY_MS) })
+      .where(eq(schema.backupTargets.id, target.id))
+  }
+
   await registarFinding(deps, target, RESTORE_CHECK_TYPE, {
     status: 'ok',
     findings: erro
@@ -269,7 +314,7 @@ export async function runDueRestoreTest(deps: BackupDeps): Promise<StepResult> {
             severity: 'high',
             title: `O restauro de teste de «${target.label}» falhou`,
             detail: erro,
-            evidence: { targetId: target.id, kind: target.kind },
+            evidence: { targetId: target.id, kind: target.kind, region: target.id },
           },
         ]
       : [],

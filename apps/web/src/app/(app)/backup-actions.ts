@@ -2,7 +2,7 @@
 
 import { isBackupKind, sealSecrets, splitAndValidate } from '@jellycare/backups'
 import { schema } from '@jellycare/db'
-import { eq } from 'drizzle-orm'
+import { and, eq, inArray, ne } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
 import { getDb } from '@/lib/db'
 import { assertMembership, canManage, requireUser } from '@/lib/session'
@@ -113,11 +113,30 @@ export async function runBackupNowAction(formData: FormData): Promise<void> {
  * Remove a configuração e o histórico. As cópias já feitas **ficam no
  * bucket**, de propósito: apagar um alvo no painel por engano não pode apagar
  * as cópias de um cliente. Ver `docs/backups.md` para as apagar de vez.
+ *
+ * Os problemas abertos deste alvo fecham-se aqui: nenhuma execução futura os
+ * poderia fechar, e ficavam no site e no relatório para sempre. Os espelhos
+ * no volume do worker saem no próximo arranque dele.
  */
 export async function deleteBackupTargetAction(formData: FormData): Promise<void> {
   const targetId = String(formData.get('targetId') ?? '')
   const siteId = await alvoDoSite(targetId)
   if (!siteId || !(await siteGerivel(siteId)).ok) return
-  await getDb().delete(schema.backupTargets).where(eq(schema.backupTargets.id, targetId))
+  const db = getDb()
+  await db.transaction(async (tx) => {
+    await tx
+      .update(schema.findings)
+      .set({ state: 'resolved', resolvedAt: new Date(), occurrences: 0 })
+      .where(
+        and(
+          eq(schema.findings.siteId, siteId),
+          inArray(schema.findings.checkType, ['backup', 'backup_restore']),
+          eq(schema.findings.discriminator, targetId),
+          ne(schema.findings.state, 'resolved'),
+        ),
+      )
+    await tx.delete(schema.backupTargets).where(eq(schema.backupTargets.id, targetId))
+  })
   revalidatePath(`/sites/${siteId}/copias`)
+  revalidatePath(`/sites/${siteId}/problemas`)
 }

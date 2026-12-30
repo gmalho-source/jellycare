@@ -1,5 +1,5 @@
 import { schema } from '@jellycare/db'
-import { desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, ne } from 'drizzle-orm'
 import { getDb } from './db'
 
 /**
@@ -59,23 +59,34 @@ export async function getBackupTargets(siteId: string): Promise<BackupTargetView
     .orderBy(schema.backupTargets.createdAt)
   if (alvos.length === 0) return []
 
-  const runs = await db
-    .select()
-    .from(schema.backupRuns)
-    .where(inArray(schema.backupRuns.targetId, alvos.map((alvo) => alvo.id)))
-    .orderBy(desc(schema.backupRuns.startedAt))
-    .limit(alvos.length * 60)
-
-  return alvos.map((alvo) => {
-    const dele = runs.filter((run) => run.targetId === alvo.id)
-    const copias = dele.filter((run) => run.kind === 'backup')
-    return {
-      ...alvo,
-      config: alvo.config as Record<string, string>,
-      ultimaCopia: copias[0] ?? null,
-      ultimaCopiaBoa: copias.find((run) => run.status === 'ok') ?? null,
-      ultimoRestauro: dele.find((run) => run.kind === 'restore_test' && run.status !== 'running') ?? null,
-      recentes: dele.slice(0, HISTORICO),
-    }
-  })
+  // Por alvo, e não uma janela partilhada: um alvo em pausa, com as últimas
+  // execuções antigas, não pode aparecer como «nunca copiado» só porque os
+  // outros correram muitas vezes depois dele. Poucos alvos por site, poucas
+  // consultas.
+  return Promise.all(
+    alvos.map(async (alvo) => {
+      const doAlvo = eq(schema.backupRuns.targetId, alvo.id)
+      const recentes = desc(schema.backupRuns.startedAt)
+      const [historico, [ultimaCopia], [ultimaCopiaBoa], [ultimoRestauro]] = await Promise.all([
+        db.select().from(schema.backupRuns).where(doAlvo).orderBy(recentes).limit(HISTORICO),
+        db.select().from(schema.backupRuns)
+          .where(and(doAlvo, eq(schema.backupRuns.kind, 'backup')))
+          .orderBy(recentes).limit(1),
+        db.select().from(schema.backupRuns)
+          .where(and(doAlvo, eq(schema.backupRuns.kind, 'backup'), eq(schema.backupRuns.status, 'ok')))
+          .orderBy(recentes).limit(1),
+        db.select().from(schema.backupRuns)
+          .where(and(doAlvo, eq(schema.backupRuns.kind, 'restore_test'), ne(schema.backupRuns.status, 'running')))
+          .orderBy(recentes).limit(1),
+      ])
+      return {
+        ...alvo,
+        config: alvo.config as Record<string, string>,
+        ultimaCopia: ultimaCopia ?? null,
+        ultimaCopiaBoa: ultimaCopiaBoa ?? null,
+        ultimoRestauro: ultimoRestauro ?? null,
+        recentes: historico,
+      }
+    }),
+  )
 }

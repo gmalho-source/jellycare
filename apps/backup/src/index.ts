@@ -1,5 +1,5 @@
 import { createDatabase } from '@jellycare/db'
-import { failStaleRuns, runDueBackup, runDueRestoreTest, type BackupDeps } from './jobs.js'
+import { cleanOrphanWorkDirs, failStaleRuns, runDueBackup, runDueRestoreTest, type BackupDeps } from './jobs.js'
 
 /**
  * O worker de backups. Ver `docs/backups.md`.
@@ -37,6 +37,8 @@ async function main(): Promise<void> {
 
   const presos = await failStaleRuns(deps)
   if (presos > 0) console.warn(`${presos} tarefas que ficaram a meio passaram a falhadas.`)
+  const orfaos = await cleanOrphanWorkDirs(deps)
+  if (orfaos.length > 0) console.info(`Espelhos de ${orfaos.length} alvos removidos apagados do volume.`)
   console.info('Worker de backups Jellycare a correr.')
 
   let parar = false

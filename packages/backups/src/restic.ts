@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import { run } from './process.js'
+import { CommandError, run } from './process.js'
 
 /**
  * O repositório restic de um alvo de backup.
@@ -64,6 +64,23 @@ export interface SnapshotInfo {
   tags?: string[]
 }
 
+/**
+ * O restic disse que não há repositório neste sítio?
+ *
+ * O código de saída 10 diz isso a partir do restic 0.17; as versões
+ * anteriores (a da Debian é a 0.14) só o dizem por extenso.
+ */
+export function repositoryMissing(error: unknown): boolean {
+  if (!(error instanceof CommandError)) return false
+  if (/wrong password|no key found/i.test(error.stderr)) return false
+  return (
+    error.code === 10 ||
+    /Is there a repository at the following location|unable to open config file|repository does not exist/i.test(
+      error.stderr,
+    )
+  )
+}
+
 export class Restic {
   constructor(
     private readonly location: RepositoryLocation,
@@ -83,11 +100,19 @@ export class Restic {
     return run('restic', args, { env: this.env(), timeoutMs })
   }
 
-  /** Cria o repositório na primeira cópia; nas seguintes não faz nada. */
+  /**
+   * Cria o repositório na primeira cópia; nas seguintes não faz nada.
+   *
+   * Só cria quando o restic diz mesmo que não há repositório. Uma password
+   * errada, uma chave do bucket revogada ou uma falha momentânea do B2 num
+   * repositório que existe têm de aparecer como são — não escondidas atrás
+   * de um `init` que falha por o repositório já existir.
+   */
   async ensure(): Promise<void> {
     try {
       await this.restic(['cat', 'config'], 120_000)
-    } catch {
+    } catch (error) {
+      if (!repositoryMissing(error)) throw error
       await this.restic(['init'], 120_000)
     }
   }
