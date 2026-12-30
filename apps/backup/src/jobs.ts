@@ -14,7 +14,7 @@ import type { CheckOutcome } from '@jellycare/core'
 import { recordCheckRun, schema, type Database } from '@jellycare/db'
 import { and, desc, eq, isNull, lte, or } from 'drizzle-orm'
 import { existsSync } from 'node:fs'
-import { readdir } from 'node:fs/promises'
+import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /**
@@ -110,11 +110,16 @@ export async function failStaleRuns(deps: BackupDeps): Promise<number> {
  * Apaga do volume os espelhos de alvos que já não existem.
  *
  * O painel remove o alvo da base de dados mas não chega ao volume do worker;
- * é aqui, no arranque, que os espelhos órfãos saem. As cópias no bucket
+ * é aqui, no arranque, que os espelhos órfãos saem, com os restos de
+ * restauros de teste interrompidos. As cópias no bucket
  * ficam (ver `docs/backups.md`).
  */
 export async function cleanOrphanWorkDirs(deps: BackupDeps): Promise<string[]> {
   if (!existsSync(deps.workRoot)) return []
+  // Restauros de teste interrompidos a meio deixam a cópia restaurada aqui.
+  // No arranque nenhum restauro está a correr (há um só worker), por isso a
+  // pasta pode ir inteira.
+  await rm(join(deps.workRoot, '_restauros'), { recursive: true, force: true })
   const alvos = new Set(
     (await deps.db.select({ id: schema.backupTargets.id }).from(schema.backupTargets)).map((a) => a.id),
   )
@@ -146,6 +151,21 @@ async function registarFinding(
     startedAt,
     now: deps.now?.() ?? new Date(),
   })
+}
+
+/**
+ * O alvo ainda existe? Uma cópia pode durar horas, e alguém pode remover o
+ * alvo no painel entretanto. Remover fecha os problemas dele; gravar um
+ * resultado depois disso reabria-os, sem nenhuma execução futura que os
+ * voltasse a fechar.
+ */
+async function alvoExiste(deps: BackupDeps, targetId: string): Promise<boolean> {
+  const [linha] = await deps.db
+    .select({ id: schema.backupTargets.id })
+    .from(schema.backupTargets)
+    .where(eq(schema.backupTargets.id, targetId))
+    .limit(1)
+  return linha !== undefined
 }
 
 export type StepResult = { target: string; kind: 'backup' | 'restore_test'; status: 'ok' | 'failed' } | null
@@ -201,7 +221,7 @@ export async function runDueBackup(deps: BackupDeps): Promise<StepResult> {
         .set({ nextRestoreTestAt: nextRestoreTest(fim, true) })
         .where(eq(schema.backupTargets.id, target.id))
     }
-    await registarFinding(deps, target, BACKUP_CHECK_TYPE, {
+    if (await alvoExiste(deps, target.id)) await registarFinding(deps, target, BACKUP_CHECK_TYPE, {
       status: 'ok',
       findings: [],
       metrics: { bytesAdded: resultado.bytesAdded, totalBytes: resultado.totalBytes },
@@ -216,7 +236,7 @@ export async function runDueBackup(deps: BackupDeps): Promise<StepResult> {
       .where(eq(schema.backupRuns.id, runId))
     // Um run «ok» com o finding: a verificação correu e observou a falha.
     // Um run falhado não abriria nem fecharia nada.
-    await registarFinding(deps, target, BACKUP_CHECK_TYPE, {
+    if (await alvoExiste(deps, target.id)) await registarFinding(deps, target, BACKUP_CHECK_TYPE, {
       status: 'ok',
       findings: [
         {
@@ -246,9 +266,13 @@ export async function runDueRestoreTest(deps: BackupDeps): Promise<StepResult> {
     .limit(1)
   if (!target) return null
 
+  // Antes de começar, a próxima tentativa fica para amanhã, e só um restauro
+  // bem feito a empurra para daqui a um mês. Um restauro interrompido a meio
+  // (deploy, máquina reiniciada) repete-se no dia seguinte em vez de ficar
+  // um mês sem verificação.
   await deps.db
     .update(schema.backupTargets)
-    .set({ nextRestoreTestAt: nextRestoreTest(now) })
+    .set({ nextRestoreTestAt: new Date(now.getTime() + RESTORE_RETRY_MS) })
     .where(eq(schema.backupTargets.id, target.id))
 
   // O número de ficheiros da última cópia boa, para conferir o restauro.
@@ -295,13 +319,17 @@ export async function runDueRestoreTest(deps: BackupDeps): Promise<StepResult> {
       .where(eq(schema.backupRuns.id, runId))
   }
 
-  if (erro) {
-    // Um restauro falhado não espera um mês: repete-se amanhã, e o problema
-    // fica aberto até um restauro passar.
+  if (!erro) {
+    // Verificado: o próximo restauro de teste é daqui a um mês. Um falhado
+    // fica com a data de amanhã, gravada antes de começar.
     await deps.db
       .update(schema.backupTargets)
-      .set({ nextRestoreTestAt: new Date(now.getTime() + RESTORE_RETRY_MS) })
+      .set({ nextRestoreTestAt: nextRestoreTest(now) })
       .where(eq(schema.backupTargets.id, target.id))
+  }
+
+  if (!(await alvoExiste(deps, target.id))) {
+    return { target: target.id, kind: 'restore_test', status: erro ? 'failed' : 'ok' }
   }
 
   await registarFinding(deps, target, RESTORE_CHECK_TYPE, {

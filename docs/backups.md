@@ -43,7 +43,8 @@ no Bitbucket, `git` nos restantes.
 - **Problemas do site**: duas cópias seguidas falhadas abrem `backup_failed`,
   que a cópia seguinte bem feita fecha. Um restauro de teste falhado abre
   `backup_restore_failed` e repete-se no dia seguinte, até passar; só um
-  restauro bem feito o fecha. Cada problema pertence ao seu alvo: num site com
+  restauro bem feito o fecha. Um restauro interrompido a meio (um deploy, por
+  exemplo) também se repete no dia seguinte. Cada problema pertence ao seu alvo: num site com
   dois alvos, a cópia boa de um não fecha o problema do outro. Remover um alvo
   no painel fecha os problemas dele. Aparecem em «Problemas» e no relatório.
 

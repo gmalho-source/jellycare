@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { createServer, type AddressInfo } from 'node:net'
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -200,6 +201,9 @@ describe.skipIf(!pronto)('worker de backups', () => {
     expect((await runDueRestoreTest(deps()))?.status).toBe('ok')
     const [fechado] = await db.select().from(schema.findings).where(eq(schema.findings.id, problema!.id))
     expect(fechado?.state).toBe('resolved')
+    // Verificado: o próximo é daqui a 30 dias.
+    const [verificado] = await db.select().from(schema.backupTargets).where(eq(schema.backupTargets.id, alvo!.id))
+    expect(verificado!.nextRestoreTestAt?.toISOString()).toBe('2027-04-01T03:06:00.000Z')
 
     await db.delete(schema.backupTargets).where(eq(schema.backupTargets.id, alvo!.id))
   }, 120_000)
@@ -220,11 +224,42 @@ describe.skipIf(!pronto)('worker de backups', () => {
     expect(presos).toHaveLength(0)
   })
 
-  it('os espelhos de alvos removidos saem do volume', async () => {
+  it('os espelhos de alvos removidos e os restauros interrompidos saem do volume', async () => {
     const orfao = join(deps().workRoot, '00000000-0000-4000-8000-000000000000')
+    const restoInterrompido = join(deps().workRoot, '_restauros', 'restauro-abc')
     mkdirSync(orfao, { recursive: true })
+    mkdirSync(restoInterrompido, { recursive: true })
     const apagados = await cleanOrphanWorkDirs(deps())
     expect(apagados).toContain('00000000-0000-4000-8000-000000000000')
     expect(existsSync(orfao)).toBe(false)
+    expect(existsSync(restoInterrompido)).toBe(false)
   })
+
+  it('um alvo removido a meio de uma cópia não ganha problemas novos', async () => {
+    agora = new Date('2027-05-01T03:05:00Z')
+    // Um servidor que aceita a ligação, espera 1,5s e corta-a: a cópia falha
+    // garantidamente depois de o alvo ter sido removido.
+    const servidor = createServer((socket) => {
+      setTimeout(() => socket.destroy(), 1500)
+    })
+    await new Promise<void>((resolve) => servidor.listen(0, '127.0.0.1', () => resolve()))
+    const porta = (servidor.address() as AddressInfo).port
+    try {
+      const [alvo] = await db
+        .insert(schema.backupTargets)
+        .values({
+          siteId, kind: 'git', label: 'Removido a meio', config: { repoUrl: 'https://exemplo.pt/r.git' },
+          sealedSecrets: sealSecrets(chaves.publicKey, {}), nextBackupAt: agora,
+        })
+        .returning()
+      const emCurso = runDueBackup({ ...deps(), filesSourceOverride: `http://127.0.0.1:${porta}/r.git` })
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      await db.delete(schema.backupTargets).where(eq(schema.backupTargets.id, alvo!.id))
+      expect((await emCurso)?.status).toBe('failed')
+      const problemas = await db.select().from(schema.findings).where(eq(schema.findings.discriminator, alvo!.id))
+      expect(problemas).toHaveLength(0)
+    } finally {
+      servidor.close()
+    }
+  }, 120_000)
 })
