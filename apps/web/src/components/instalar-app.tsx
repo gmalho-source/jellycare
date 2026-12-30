@@ -32,7 +32,7 @@ interface PedidoDeInstalacao extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
 }
 
-type Sistema = 'android' | 'ios' | 'outro'
+type Sistema = 'android' | 'ios' | 'ios-outro-browser' | 'outro'
 
 const CHAVE_VISTO = 'jellycare:convite-app-visto'
 
@@ -52,7 +52,9 @@ function sistemaDoAparelho(): Sistema {
   const ua = navigator.userAgent
   // O iPad recente diz-se Mac; distingue-se pelo ecrã tátil.
   if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) {
-    return 'ios'
+    // Chrome, Firefox e Edge no iPhone também adicionam ao ecrã principal
+    // (desde o iOS 16.4), mas o botão de Partilhar está noutro sítio.
+    return /CriOS|FxiOS|EdgiOS/.test(ua) ? 'ios-outro-browser' : 'ios'
   }
   if (/Android/.test(ua)) return 'android'
   return 'outro'
@@ -136,6 +138,11 @@ export function InstalarApp() {
 
   if (!disponivel) return null
 
+  // O iPhone nunca dá o pedido de instalação; os outros, quando o dão,
+  // instalam num toque.
+  const iPhone = sistema === 'ios' || sistema === 'ios-outro-browser'
+  const instalavel = pedido !== null && !iPhone
+
   return (
     <>
       <button
@@ -154,7 +161,7 @@ export function InstalarApp() {
             aria-modal="true"
             aria-labelledby="instalar-app-titulo"
             onClick={(evento) => evento.stopPropagation()}
-            className="w-full rounded-t-3xl bg-white px-6 pb-[max(env(safe-area-inset-bottom),1.5rem)] pt-6 text-ink-900 shadow-2xl"
+            className="w-full rounded-t-3xl bg-white px-[max(env(safe-area-inset-left),1.5rem)] pb-[max(env(safe-area-inset-bottom),1.5rem)] pt-6 text-ink-900 shadow-2xl"
           >
             <div className="flex items-start gap-4">
               <img src="/icons/icon-192.png" alt="" className="h-14 w-14 shrink-0 rounded-2xl" />
@@ -168,13 +175,16 @@ export function InstalarApp() {
               </div>
             </div>
 
-            {sistema === 'ios' ? (
+            {sistema === 'ios' || sistema === 'ios-outro-browser' ? (
               <ol className="mt-5 space-y-3 text-sm">
                 <li className="flex items-center gap-3">
                   <Passo n={1} />
                   <span>
                     Toque em <strong>Partilhar</strong>{' '}
-                    <IconePartilhar className="inline h-4 w-4 align-[-2px]" /> na barra do Safari.
+                    <IconePartilhar className="inline h-4 w-4 align-[-2px]" />{' '}
+                    {sistema === 'ios'
+                      ? 'na barra do Safari.'
+                      : 'na barra de endereço (no Firefox, no menu ☰). Se não aparecer, abra o Jellycare no Safari.'}
                   </span>
                 </li>
                 <li className="flex items-center gap-3">
@@ -197,9 +207,9 @@ export function InstalarApp() {
                 onClick={fechar}
                 className="min-h-12 flex-1 rounded-xl border border-ink-200 px-4 text-sm font-semibold"
               >
-                {sistema === 'ios' || !pedido ? 'Percebi' : 'Agora não'}
+                {instalavel ? 'Agora não' : 'Percebi'}
               </button>
-              {pedido && sistema !== 'ios' && (
+              {instalavel && (
                 <button
                   type="button"
                   onClick={() => void instalar()}

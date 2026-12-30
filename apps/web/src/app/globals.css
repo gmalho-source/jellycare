@@ -69,6 +69,16 @@ body {
   background: var(--color-ink-50);
   color: var(--color-ink-900);
   font-family: var(--font-sans);
+  /* As margens de segurança do iPhone e do iPad (entalhe, barra de estado,
+     indicador do fundo). Com `viewport-fit=cover` a página vai até às
+     bordas físicas do ecrã, e são estas margens que a afastam do que o
+     sistema desenha por cima. Num browser normal valem zero, exceto as
+     laterais em modo horizontal, que são justamente as que se querem.
+     Aplicadas no body, valem para todas as páginas — painel, portal, login e
+     documentos legais — e não só para a moldura. */
+  padding-top: env(safe-area-inset-top);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
 }
 
 /* Severidades. Cada uma tem cor própria e constante em toda a aplicação: se o

@@ -25,7 +25,17 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="pt-PT">
-      <body className="min-h-screen antialiased">{children}</body>
+      <body className="min-h-screen antialiased">
+        {/* Na app instalada no iPhone a barra de estado é transparente. Esta
+            faixa escura fica fixa por trás dela, para o relógio não se
+            sobrepor ao conteúdo quando a página rola. Num browser normal a
+            margem de cima é zero e a faixa não tem altura. */}
+        <div
+          aria-hidden
+          className="pointer-events-none fixed inset-x-0 top-0 z-50 h-[env(safe-area-inset-top)] bg-[#16161a]"
+        />
+        {children}
+      </body>
     </html>
   )
 }

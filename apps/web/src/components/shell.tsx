@@ -87,10 +87,13 @@ export function Shell({
           Sem isto, numa página mais alta do que o ecrã o escuro acabava a
           meio e o resto da coluna ficava com o papel do conteúdo. */}
       <div className="bg-shell lg:w-[16.5rem] lg:shrink-0">
-        <aside className="pt-[env(safe-area-inset-top)] lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:pt-0">
+        {/* A margem de cima já vem do body; aqui só se desconta da altura
+            da coluna fixa no ecrã largo, para o iPad aberto do ecrã
+            principal não pôr o fundo da coluna por baixo do indicador. */}
+        <aside className="lg:sticky lg:top-[env(safe-area-inset-top)] lg:flex lg:h-[calc(100vh-env(safe-area-inset-top))] lg:flex-col lg:pb-[env(safe-area-inset-bottom)]">
           <div className="flex items-center gap-2 px-4 py-3 lg:gap-3 lg:px-5 lg:py-5">
             {/* Dentro de um site, no telemóvel, a marca dá lugar ao caminho de
-                volta com nome, e ao nome do site onde se está. */}
+                volta com nome. */}
             <Link
               href={inicio.href}
               className={`min-w-0 items-center ${ativo ? 'hidden lg:flex' : 'flex'}`}
@@ -98,19 +101,17 @@ export function Shell({
               <Brand />
             </Link>
 
+            {/* O nome do site não se repete aqui: o título da página, logo
+                abaixo, já o diz. Uma cópia escondida no computador era a
+                primeira coisa que um leitor de texto encontrava. */}
             {ativo && (
-              <>
-                <Link
-                  href={inicio.href}
-                  className="flex min-h-11 shrink-0 items-center gap-1 rounded-xl bg-shell-raised pl-2 pr-3 text-sm font-semibold text-white hover:bg-shell-line lg:hidden"
-                >
-                  <Icone nome="voltar" className="h-4 w-4" />
-                  {inicio.label}
-                </Link>
-                <span className="min-w-0 truncate text-sm font-medium text-shell-text lg:hidden">
-                  {ativo.label}
-                </span>
-              </>
+              <Link
+                href={inicio.href}
+                className="flex min-h-11 shrink-0 items-center gap-1 rounded-xl bg-shell-raised pl-2 pr-3 text-sm font-semibold text-white hover:bg-shell-line lg:hidden"
+              >
+                <Icone nome="voltar" className="h-4 w-4" />
+                {inicio.label}
+              </Link>
             )}
 
             <span className="flex-1" />
@@ -134,7 +135,7 @@ export function Shell({
           </div>
 
           {/* Coluna no ecrã largo, barra fixa no fundo no telemóvel. */}
-          <div className="fixed inset-x-0 bottom-0 z-40 border-t border-shell-line bg-shell pb-[max(env(safe-area-inset-bottom),0.5rem)] lg:static lg:z-auto lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:border-t-0 lg:pb-0">
+          <div className="fixed inset-x-0 bottom-0 z-40 border-t border-shell-line bg-shell pb-[max(env(safe-area-inset-bottom),0.5rem)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] lg:static lg:pl-0 lg:pr-0 lg:z-auto lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:border-t-0 lg:pb-0">
             {ativo ? (
               <RailDoSite site={ativo} inicio={inicio} />
             ) : (
@@ -268,21 +269,26 @@ function Ponto({ vigia }: { vigia: ResumoVigia }) {
   )
 }
 
+/**
+ * A pastilha do vigia na barra de cima do telemóvel.
+ *
+ * Abaixo de 400px de largura (telemóveis de 360 e 375px) a palavra não cabe
+ * ao lado da marca e dos dois botões, e fica só o ponto. Dentro de um site
+ * fica sempre só o ponto: o espaço é do caminho de volta.
+ */
 function VigiaCompacto({ vigia, soPonto = false }: { vigia: ResumoVigia; soPonto?: boolean }) {
   const texto = vigia.estado === 'ok' ? 'A vigiar' : 'Ver aviso'
   return (
     <span
-      title={soPonto ? texto : undefined}
-      className={`flex shrink-0 items-center gap-2 rounded-full border border-shell-line bg-shell-raised py-1.5 lg:hidden ${
-        soPonto ? 'px-2.5' : 'px-3'
+      title={texto}
+      className={`flex shrink-0 items-center gap-2 rounded-full border border-shell-line bg-shell-raised px-2.5 py-1.5 lg:hidden ${
+        soPonto ? '' : 'min-[400px]:px-3'
       }`}
     >
       <Ponto vigia={vigia} />
-      {soPonto ? (
-        <span className="sr-only">{texto}</span>
-      ) : (
-        <span className="text-xs font-semibold text-white">{texto}</span>
-      )}
+      <span className={soPonto ? 'sr-only' : 'sr-only min-[400px]:not-sr-only min-[400px]:text-xs min-[400px]:font-semibold min-[400px]:text-white'}>
+        {texto}
+      </span>
     </span>
   )
 }
