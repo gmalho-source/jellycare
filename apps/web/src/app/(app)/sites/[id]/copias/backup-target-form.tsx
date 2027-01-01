@@ -1,7 +1,7 @@
 'use client'
 
 import { BACKUP_KINDS, type BackupKind } from '@jellycare/backups/kinds'
-import { useActionState, useState } from 'react'
+import { startTransition, useActionState, useEffect, useRef, useState, type FormEvent } from 'react'
 import { createBackupTargetAction, type BackupTargetState } from '../../../backup-actions'
 
 /**
@@ -11,11 +11,29 @@ import { createBackupTargetAction, type BackupTargetState } from '../../../backu
  * mesma que o worker usa para validar. Os campos de segredo são `password`
  * e nunca são preenchidos de volta: depois de guardados, o painel já não os
  * consegue ler.
+ *
+ * O envio passa por `onSubmit` e não pelo `action` do formulário. Com o
+ * `action`, o React 19 limpa todos os campos no fim de cada envio — também
+ * quando a validação falha, e quem tinha preenchido sete campos por causa de
+ * um que faltava tinha de os escrever todos de novo. Assim os campos só se
+ * limpam depois de guardar com sucesso, que é quando os segredos já não
+ * devem ficar no ecrã.
  */
 export function BackupTargetForm({ siteId, cofreConfigurado }: { siteId: string; cofreConfigurado: boolean }) {
   const [kind, setKind] = useState<BackupKind>('postgres_bucket')
   const [state, action, pending] = useActionState<BackupTargetState, FormData>(createBackupTargetAction, {})
+  const formulario = useRef<HTMLFormElement>(null)
   const definicao = BACKUP_KINDS[kind]
+
+  useEffect(() => {
+    if (state.message) formulario.current?.reset()
+  }, [state])
+
+  const enviar = (evento: FormEvent<HTMLFormElement>) => {
+    evento.preventDefault()
+    const dados = new FormData(evento.currentTarget)
+    startTransition(() => action(dados))
+  }
 
   if (!cofreConfigurado) {
     return (
@@ -27,7 +45,7 @@ export function BackupTargetForm({ siteId, cofreConfigurado }: { siteId: string;
   }
 
   return (
-    <form action={action} className="space-y-4 px-5 py-4">
+    <form ref={formulario} onSubmit={enviar} className="space-y-4 px-5 py-4">
       <input type="hidden" name="siteId" value={siteId} />
 
       <fieldset>
