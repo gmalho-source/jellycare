@@ -35,6 +35,9 @@ COPY --from=build /prod/backup ./
 
 # Sem root: o processo só precisa do volume. O dono do /data é acertado no
 # arranque, porque um volume do Fly nasce do root.
-RUN useradd --create-home --uid 1001 backup && chown -R backup:backup /app
+#
+# O utilizador chama-se `jellycare` e não `backup`: a Debian já traz um
+# utilizador de sistema `backup` (UID 34), e o `useradd` recusava-se.
+RUN useradd --create-home --uid 1001 jellycare && chown -R jellycare:jellycare /app
 ENV RESTIC_CACHE_DIR=/data/restic-cache
-CMD ["sh", "-c", "mkdir -p /data/backups /data/restic-cache && chown -R backup:backup /data && exec su backup -s /bin/sh -c 'node dist/index.js'"]
+CMD ["sh", "-c", "mkdir -p /data/backups /data/restic-cache && chown -R jellycare:jellycare /data && exec su jellycare -s /bin/sh -c 'node dist/index.js'"]
