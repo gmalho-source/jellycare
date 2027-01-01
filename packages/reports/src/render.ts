@@ -45,6 +45,8 @@ const CHECK_LABEL: Record<string, string> = {
   page_speed_desktop: 'Velocidade em computador',
   wp_inventory: 'Inventário WordPress',
   wp_auto_update: 'Atualizações WordPress',
+  backup: 'Cópias de segurança',
+  backup_restore: 'Restauro de teste das cópias',
 }
 
 export function escapeHtml(value: string): string {

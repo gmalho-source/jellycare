@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
+  bigint,
   boolean,
   check,
   customType,
@@ -1178,5 +1179,89 @@ export const activityEvents = pgTable(
     index('activity_events_site_idx').on(table.siteId, table.occurredAt),
     index('activity_events_occurred_idx').on(table.occurredAt),
     index('activity_events_finding_idx').on(table.findingId),
+  ],
+)
+
+/* -------------------------------------------------------------------------- */
+/* Cópias de segurança (sites sem WordPress)                                  */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * O que se copia de um site e como. Ver `docs/backups.md`.
+ *
+ * Os sites WordPress têm as cópias na WP Umbrella e não passam por aqui.
+ *
+ * `kind` é texto e não enum, pela mesma razão das atividades: um tipo novo não
+ * pede migração. Os valores vivem em `@jellycare/backups` (`BACKUP_KINDS`).
+ *
+ * `config` só leva o que não é segredo — anfitriões, caminhos, nomes de
+ * bucket, repositório — e aparece no painel. Os segredos (URL da base de
+ * dados com password, chaves do bucket, credenciais SFTP, token do Git) vão em
+ * `sealed_secrets`, cifrados com a chave **pública** do worker de backups: o
+ * painel consegue escrevê-los e nunca os consegue ler. Quem roubasse a base de
+ * dados ou o painel não levava as credenciais dos clientes.
+ */
+export const backupTargets = pgTable(
+  'backup_targets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    siteId: uuid('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    label: text('label').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    config: jsonb('config').$type<Record<string, unknown>>().notNull().default({}),
+    sealedSecrets: text('sealed_secrets').notNull(),
+    /** Hora do dia (0–23, Europe/Lisbon) a que a cópia diária corre. */
+    hour: integer('hour').notNull().default(3),
+    nextBackupAt: timestamp('next_backup_at', { withTimezone: true }),
+    nextRestoreTestAt: timestamp('next_restore_test_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('backup_targets_site_idx').on(table.siteId),
+    index('backup_targets_due_idx').on(table.nextBackupAt),
+  ],
+)
+
+/**
+ * Cada cópia e cada restauro de teste.
+ *
+ * `status` começa em `running` e acaba em `ok` ou `failed`. Uma linha que
+ * fica em `running` muito tempo é de um worker que morreu a meio: o próximo
+ * arranque marca-a como falhada em vez de a deixar a fingir que corre.
+ *
+ * `details` guarda o que o painel e o relatório mostram: por parte (base de
+ * dados, ficheiros, repositório), o tamanho, o número de ficheiros e, no
+ * restauro de teste, o que foi verificado.
+ */
+export const backupRuns = pgTable(
+  'backup_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    targetId: uuid('target_id')
+      .notNull()
+      .references(() => backupTargets.id, { onDelete: 'cascade' }),
+    siteId: uuid('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    /** `backup` ou `restore_test`. */
+    kind: text('kind').notNull(),
+    /** `running`, `ok` ou `failed`. */
+    status: text('status').notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    snapshotId: text('snapshot_id'),
+    bytesAdded: bigint('bytes_added', { mode: 'number' }),
+    totalBytes: bigint('total_bytes', { mode: 'number' }),
+    fileCount: integer('file_count'),
+    error: text('error'),
+    details: jsonb('details').$type<Record<string, unknown>>().notNull().default({}),
+  },
+  (table) => [
+    index('backup_runs_target_idx').on(table.targetId, table.startedAt),
+    index('backup_runs_site_idx').on(table.siteId, table.startedAt),
   ],
 )

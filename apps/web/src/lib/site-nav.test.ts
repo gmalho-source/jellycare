@@ -5,17 +5,21 @@ const slugs = (options: { hasConnector: boolean; canManage: boolean }): string[]
   sectionsFor(options).map((section) => section.slug)
 
 describe('sectionsFor', () => {
-  it('só mostra o WordPress e as cópias quando há ligação', () => {
-    // As duas secções são leitura do que a WP Umbrella reporta. Sem ligação
-    // não há nada para ler, e um separador vazio não é um caminho: é ruído
-    // em cima de todos os sites que não são WordPress.
+  it('só mostra o WordPress quando há ligação', () => {
+    // A secção é leitura do que a WP Umbrella reporta. Sem ligação não há
+    // nada para ler, e um separador vazio não é um caminho: é ruído em cima
+    // de todos os sites que não são WordPress.
     //
     // Ligar não se faz aqui — faz-se ao criar o site e nas definições dele,
     // que é onde se configura um site e onde se chega sem depender disto.
     expect(slugs({ hasConnector: false, canManage: true })).not.toContain('wordpress')
-    expect(slugs({ hasConnector: false, canManage: true })).not.toContain('copias')
-
     expect(slugs({ hasConnector: true, canManage: true })).toContain('wordpress')
+  })
+
+  it('mostra as cópias de segurança em todos os sites', () => {
+    // Os WordPress leem-nas da WP Umbrella; os outros têm as do worker de
+    // backups do próprio Jellycare.
+    expect(slugs({ hasConnector: false, canManage: true })).toContain('copias')
     expect(slugs({ hasConnector: true, canManage: true })).toContain('copias')
   })
 
@@ -27,6 +31,7 @@ describe('sectionsFor', () => {
       'atividade',
       'seguranca',
       'formularios',
+      'copias',
       'relatorios',
       'definicoes',
     ])

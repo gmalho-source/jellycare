@@ -13,6 +13,7 @@ const FONTES = [
   'packages/forms/src',
   'packages/connectors/src',
   'apps/worker/src',
+  'apps/backup/src',
 ]
 
 /**
