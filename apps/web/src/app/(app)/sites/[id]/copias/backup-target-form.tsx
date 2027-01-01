@@ -12,12 +12,18 @@ import { createBackupTargetAction, type BackupTargetState } from '../../../backu
  * e nunca são preenchidos de volta: depois de guardados, o painel já não os
  * consegue ler.
  *
- * O envio passa por `onSubmit` e não pelo `action` do formulário. Com o
- * `action`, o React 19 limpa todos os campos no fim de cada envio — também
- * quando a validação falha, e quem tinha preenchido sete campos por causa de
- * um que faltava tinha de os escrever todos de novo. Assim os campos só se
- * limpam depois de guardar com sucesso, que é quando os segredos já não
- * devem ficar no ecrã.
+ * Depois de a página carregar, o envio passa por `onSubmit`, que trava o
+ * envio nativo. Pelo `action` sozinho, o React 19 limpa todos os campos no
+ * fim de cada envio — também quando a validação falha, e quem tinha
+ * preenchido sete campos por causa de um que faltava tinha de os escrever
+ * todos de novo. Assim só se limpam depois de guardar com sucesso, quando os
+ * segredos já não devem ficar no ecrã.
+ *
+ * O `action` fica lá na mesma, de propósito: antes de o JavaScript carregar
+ * (ou se não carregar), é ele que faz o formulário seguir por POST para a
+ * ação do servidor. Sem ele, o browser enviava por GET e os segredos — URL
+ * da base de dados, chaves do bucket, password SSH — iam parar ao endereço
+ * da página, ao histórico e aos logs.
  */
 export function BackupTargetForm({ siteId, cofreConfigurado }: { siteId: string; cofreConfigurado: boolean }) {
   const [kind, setKind] = useState<BackupKind>('postgres_bucket')
@@ -45,7 +51,7 @@ export function BackupTargetForm({ siteId, cofreConfigurado }: { siteId: string;
   }
 
   return (
-    <form ref={formulario} onSubmit={enviar} className="space-y-4 px-5 py-4">
+    <form ref={formulario} action={action} onSubmit={enviar} className="space-y-4 px-5 py-4">
       <input type="hidden" name="siteId" value={siteId} />
 
       <fieldset>
