@@ -188,6 +188,7 @@ function AlvoCard({
               hour: alvo.hour,
               config: alvo.config,
               credenciaisGuardadas: alvo.credenciaisGuardadas,
+              credenciaisApagadas: alvo.credenciaisApagadas,
               legacy: alvo.legacyCredentials,
             }}
           />

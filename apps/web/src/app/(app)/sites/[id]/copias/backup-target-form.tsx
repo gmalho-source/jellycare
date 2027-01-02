@@ -17,6 +17,8 @@ export interface BackupTargetEdicao {
   config: Record<string, string>
   /** Nomes das credenciais guardadas. Os valores o painel não os tem. */
   credenciaisGuardadas: string[]
+  /** Apagadas por cima de credenciais antigas: já não estão guardadas. */
+  credenciaisApagadas: string[]
   /** Credenciais antigas cujos nomes não se conhecem. */
   legacy: boolean
 }
@@ -75,7 +77,7 @@ export function BackupTargetForm({
    * branco fica o que lá estiver.
    */
   const marcacao = (nome: string, obrigatoria: boolean): string | undefined => {
-    if (!edicao) return undefined
+    if (!edicao || edicao.credenciaisApagadas.includes(nome)) return undefined
     if (edicao.credenciaisGuardadas.includes(nome) || (edicao.legacy && obrigatoria)) {
       return '•••••• guardado — deixe em branco para manter'
     }

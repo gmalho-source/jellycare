@@ -83,6 +83,12 @@ interface SealedV2 {
 }
 
 const BASE = '_base'
+/**
+ * Marca de «apagado». Apagar um campo que também pode estar no bloco v1 de
+ * baixo não chega para o tirar: o do bloco antigo voltava a aparecer. A marca
+ * esconde-o, e um valor novo escrito depois substitui a marca.
+ */
+const APAGADO = '-'
 
 function parseV2(sealed: string): SealedV2 | null {
   if (!sealed.startsWith('{')) return null
@@ -104,7 +110,7 @@ export function mergeSealedFields(
   publicKeyPem: string,
   existing: string | null,
   changes: Record<string, string>,
-  /** Campos a apagar. Só os do formato v2; num bloco v1 não se consegue. */
+  /** Campos a apagar. Sobre um bloco v1 antigo ficam marcados como apagados. */
   remove: readonly string[] = [],
 ): string {
   const fields: Record<string, string> = {}
@@ -113,8 +119,11 @@ export function mergeSealedFields(
     if (v2) Object.assign(fields, v2.fields)
     else fields[BASE] = existing
   }
+  const temBase = BASE in fields
   for (const nome of remove) {
-    if (nome !== BASE) delete fields[nome]
+    if (nome === BASE) continue
+    if (temBase) fields[nome] = APAGADO
+    else delete fields[nome]
   }
   for (const [nome, valor] of Object.entries(changes)) {
     if (nome === BASE) continue
@@ -128,11 +137,13 @@ export function mergeSealedFields(
  * bloco v1 antigo cujos nomes não se conhecem — quem valida deve assumir que
  * as obrigatórias lá estão, porque passaram na validação quando foi guardado.
  */
-export function sealedFieldNames(sealed: string): { names: string[]; legacy: boolean } {
+export function sealedFieldNames(sealed: string): { names: string[]; removed: string[]; legacy: boolean } {
   const v2 = parseV2(sealed)
-  if (!v2) return { names: [], legacy: true }
+  if (!v2) return { names: [], removed: [], legacy: true }
+  const entradas = Object.entries(v2.fields).filter(([nome]) => nome !== BASE)
   return {
-    names: Object.keys(v2.fields).filter((nome) => nome !== BASE),
+    names: entradas.filter(([, valor]) => valor !== APAGADO).map(([nome]) => nome),
+    removed: entradas.filter(([, valor]) => valor === APAGADO).map(([nome]) => nome),
     legacy: BASE in v2.fields,
   }
 }
@@ -145,6 +156,10 @@ export function openSecrets(privateKeyPem: string, sealed: string): Record<strin
     if (base) Object.assign(resultado, openSecretsV1(privateKeyPem, base))
     for (const [nome, selado] of Object.entries(v2.fields)) {
       if (nome === BASE) continue
+      if (selado === APAGADO) {
+        delete resultado[nome]
+        continue
+      }
       const valor = openSecretsV1(privateKeyPem, selado)[nome]
       if (valor !== undefined) resultado[nome] = valor
     }

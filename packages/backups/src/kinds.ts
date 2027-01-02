@@ -126,7 +126,7 @@ export function splitAndValidate(
 export function splitAndValidateEdit(
   kind: BackupKind,
   input: Record<string, string | undefined>,
-  existing: { names: string[]; legacy: boolean },
+  existing: { names: string[]; removed?: string[]; legacy: boolean },
 ): { ok: true; value: SplitInput } | { ok: false; errors: string[] } {
   const definicao = BACKUP_KINDS[kind]
   const config: Record<string, string> = {}
@@ -134,6 +134,7 @@ export function splitAndValidateEdit(
   const paraValidar: Record<string, string> = {}
   const errors: string[] = []
   const existentes = new Set(existing.names)
+  const apagados = new Set(existing.removed ?? [])
   // As chaves do bucket já guardadas só contam quando o bucket fica
   // configurado (endpoint ou nome). Assim, tirar o endpoint e o nome numa
   // edição tira o bucket, sem as chaves antigas dispararem a regra dos
@@ -147,7 +148,10 @@ export function splitAndValidateEdit(
       if (valor) {
         secrets[campo.name] = campo.multiline ? `${valor}\n` : valor
         paraValidar[campo.name] = valor
-      } else if ((existentes.has(campo.name) || existing.legacy) && (!chaveDoBucket(campo.name) || bucketConfigurado)) {
+      } else if (
+        (existentes.has(campo.name) || (existing.legacy && !apagados.has(campo.name))) &&
+        (!chaveDoBucket(campo.name) || bucketConfigurado)
+      ) {
         // Num segredo antigo não se sabe que campos há: conta-se que estão lá.
         // Se faltar algum, o worker valida com os valores reais e a cópia
         // seguinte falha a dizer exatamente o quê.

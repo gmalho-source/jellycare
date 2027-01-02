@@ -34,6 +34,8 @@ export interface BackupTargetView {
   hour: number
   /** Nomes das credenciais guardadas; `legacyCredentials` quando não se conhecem. */
   credenciaisGuardadas: string[]
+  /** Apagadas por cima de credenciais antigas: não contam como guardadas. */
+  credenciaisApagadas: string[]
   legacyCredentials: boolean
   nextBackupAt: Date | null
   nextRestoreTestAt: Date | null
@@ -86,10 +88,11 @@ export async function getBackupTargets(siteId: string): Promise<BackupTargetView
           .orderBy(recentes).limit(1),
       ])
       const { sealedSecrets, ...visivel } = alvo
-      const { names, legacy } = sealedFieldNames(sealedSecrets)
+      const { names, removed, legacy } = sealedFieldNames(sealedSecrets)
       return {
         ...visivel,
         credenciaisGuardadas: names,
+        credenciaisApagadas: removed,
         legacyCredentials: legacy,
         config: alvo.config as Record<string, string>,
         ultimaCopia: ultimaCopia ?? null,
