@@ -1,6 +1,13 @@
 'use server'
 
-import { isBackupKind, sealSecrets, splitAndValidate } from '@jellycare/backups'
+import {
+  isBackupKind,
+  mergeSealedFields,
+  sealSecretFields,
+  sealedFieldNames,
+  splitAndValidate,
+  splitAndValidateEdit,
+} from '@jellycare/backups'
 import { schema } from '@jellycare/db'
 import { and, eq, inArray, ne } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
@@ -75,7 +82,7 @@ export async function createBackupTargetAction(
       kind,
       label,
       config: resultado.value.config,
-      sealedSecrets: sealSecrets(chavePublica, resultado.value.secrets),
+      sealedSecrets: sealSecretFields(chavePublica, resultado.value.secrets),
       hour: Number.isInteger(hora) && hora >= 0 && hora <= 23 ? hora : 3,
       // A primeira cópia corre já, no próximo ciclo do worker: quem acabou
       // de configurar quer saber se as credenciais funcionam hoje, não amanhã.
@@ -84,6 +91,64 @@ export async function createBackupTargetAction(
 
   revalidatePath(`/sites/${siteId}/copias`)
   return { message: 'Guardado. A primeira cópia corre nos próximos minutos.' }
+}
+
+/**
+ * Edita uma configuração: nome, hora e campos visíveis, e substitui as
+ * credenciais que forem escritas de novo. As que ficarem em branco mantêm-se
+ * — o painel não as consegue ler, mas, seladas campo a campo, consegue
+ * selar as novas por cima sem abrir as outras (ver `mergeSealedFields`).
+ *
+ * O tipo não muda: um site Postgres não passa a SFTP editando. Para isso
+ * remove-se e cria-se outra.
+ */
+export async function updateBackupTargetAction(
+  _previous: BackupTargetState,
+  formData: FormData,
+): Promise<BackupTargetState> {
+  const targetId = String(formData.get('targetId') ?? '')
+  const siteId = await alvoDoSite(targetId)
+  if (!siteId) return { errors: ['Configuração não encontrada.'] }
+  const permissao = await siteGerivel(siteId)
+  if (!permissao.ok) return { errors: [permissao.error] }
+
+  const chavePublica = process.env.JELLYCARE_BACKUP_PUBLIC_KEY
+  if (!chavePublica) {
+    return { errors: ['O cofre das cópias ainda não está configurado (falta JELLYCARE_BACKUP_PUBLIC_KEY no painel).'] }
+  }
+
+  const [alvo] = await getDb()
+    .select({ kind: schema.backupTargets.kind, sealedSecrets: schema.backupTargets.sealedSecrets })
+    .from(schema.backupTargets)
+    .where(eq(schema.backupTargets.id, targetId))
+    .limit(1)
+  if (!alvo || !isBackupKind(alvo.kind)) return { errors: ['Configuração não encontrada.'] }
+
+  const entrada: Record<string, string> = {}
+  for (const [chave, valor] of formData.entries()) {
+    if (typeof valor === 'string' && chave.startsWith('f_')) entrada[chave.slice(2)] = valor
+  }
+  const resultado = splitAndValidateEdit(alvo.kind, entrada, sealedFieldNames(alvo.sealedSecrets))
+  if (!resultado.ok) return { errors: resultado.errors }
+
+  const hora = Number(formData.get('hour') ?? 3)
+  const label = String(formData.get('label') ?? '').trim() || 'Cópia diária'
+
+  await getDb()
+    .update(schema.backupTargets)
+    .set({
+      label,
+      config: resultado.value.config,
+      sealedSecrets: mergeSealedFields(chavePublica, alvo.sealedSecrets, resultado.value.secrets),
+      hour: Number.isInteger(hora) && hora >= 0 && hora <= 23 ? hora : 3,
+      updatedAt: new Date(),
+      // Uma cópia já, para confirmar que as credenciais novas funcionam.
+      nextBackupAt: new Date(),
+    })
+    .where(eq(schema.backupTargets.id, targetId))
+
+  revalidatePath(`/sites/${siteId}/copias`)
+  return { message: 'Alterações guardadas. Uma cópia com a configuração nova corre nos próximos minutos.' }
 }
 
 export async function setBackupTargetEnabledAction(formData: FormData): Promise<void> {

@@ -65,7 +65,90 @@ export function sealSecrets(publicKeyPem: string, secrets: Record<string, string
     .join('.')
 }
 
+/**
+ * Formato v2: cada credencial selada à parte, num JSON com os nomes à vista.
+ *
+ * O painel não tem a chave privada e não consegue abrir nada. Com tudo num só
+ * bloco (v1), editar uma configuração obrigava a reescrever todas as
+ * credenciais. Seladas campo a campo, o painel substitui só a que mudou —
+ * por exemplo, acrescentar as chaves do bucket — e sabe que campos já
+ * existem, sem nunca ler nenhum valor.
+ *
+ * Um bloco v1 antigo fica em `_base` e as alterações por cima: as
+ * configurações guardadas antes deste formato continuam a funcionar.
+ */
+interface SealedV2 {
+  v: 2
+  fields: Record<string, string>
+}
+
+const BASE = '_base'
+
+function parseV2(sealed: string): SealedV2 | null {
+  if (!sealed.startsWith('{')) return null
+  const dados = JSON.parse(sealed) as SealedV2
+  if (dados.v !== 2 || typeof dados.fields !== 'object') throw new Error('Segredo selado em formato desconhecido.')
+  return dados
+}
+
+/** Sela cada credencial à parte (formato v2). */
+export function sealSecretFields(publicKeyPem: string, secrets: Record<string, string>): string {
+  return mergeSealedFields(publicKeyPem, null, secrets)
+}
+
+/**
+ * Acrescenta ou substitui credenciais num segredo já selado, sem o abrir.
+ * Os campos que não vêm em `changes` ficam como estavam.
+ */
+export function mergeSealedFields(
+  publicKeyPem: string,
+  existing: string | null,
+  changes: Record<string, string>,
+): string {
+  const fields: Record<string, string> = {}
+  if (existing) {
+    const v2 = parseV2(existing)
+    if (v2) Object.assign(fields, v2.fields)
+    else fields[BASE] = existing
+  }
+  for (const [nome, valor] of Object.entries(changes)) {
+    if (nome === BASE) continue
+    fields[nome] = sealSecrets(publicKeyPem, { [nome]: valor })
+  }
+  return JSON.stringify({ v: 2, fields } satisfies SealedV2)
+}
+
+/**
+ * Que credenciais um segredo selado tem, sem as abrir. `legacy` diz que há um
+ * bloco v1 antigo cujos nomes não se conhecem — quem valida deve assumir que
+ * as obrigatórias lá estão, porque passaram na validação quando foi guardado.
+ */
+export function sealedFieldNames(sealed: string): { names: string[]; legacy: boolean } {
+  const v2 = parseV2(sealed)
+  if (!v2) return { names: [], legacy: true }
+  return {
+    names: Object.keys(v2.fields).filter((nome) => nome !== BASE),
+    legacy: BASE in v2.fields,
+  }
+}
+
 export function openSecrets(privateKeyPem: string, sealed: string): Record<string, string> {
+  const v2 = parseV2(sealed)
+  if (v2) {
+    const resultado: Record<string, string> = {}
+    const base = v2.fields[BASE]
+    if (base) Object.assign(resultado, openSecretsV1(privateKeyPem, base))
+    for (const [nome, selado] of Object.entries(v2.fields)) {
+      if (nome === BASE) continue
+      const valor = openSecretsV1(privateKeyPem, selado)[nome]
+      if (valor !== undefined) resultado[nome] = valor
+    }
+    return resultado
+  }
+  return openSecretsV1(privateKeyPem, sealed)
+}
+
+function openSecretsV1(privateKeyPem: string, sealed: string): Record<string, string> {
   const [versao, embrulhada, iv, tag, cifrado] = sealed.split('.')
   if (versao !== VERSAO || !embrulhada || !iv || !tag || !cifrado) {
     throw new Error('Segredo selado em formato desconhecido.')
