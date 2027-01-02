@@ -8,6 +8,12 @@ import {
   generateBackupKeyPair,
   gitAuthEnv,
   libpqEnv,
+  effectiveSecrets,
+  validateKind,
+  mergeSealedFields,
+  sealSecretFields,
+  sealedFieldNames,
+  splitAndValidateEdit,
   mysqldumpScript,
   nextDailyRun,
   obscure,
@@ -65,6 +71,130 @@ describe('cofre', () => {
     const b64 = Buffer.from(CHAVES.publicKey).toString('base64')
     const selado = sealSecrets(b64, { a: '1' })
     expect(openSecrets(Buffer.from(CHAVES.privateKey).toString('base64'), selado)).toEqual({ a: '1' })
+  })
+})
+
+describe('cofre campo a campo (v2)', () => {
+  it('sela cada campo à parte e abre tudo junto', () => {
+    const selado = sealSecretFields(CHAVES.publicKey, { databaseUrl: 'postgres://u:p@h/db', token: 't' })
+    expect(selado).not.toContain('postgres://')
+    expect(sealedFieldNames(selado)).toEqual({ names: ['databaseUrl', 'token'], removed: [], legacy: false })
+    expect(openSecrets(CHAVES.privateKey, selado)).toEqual({ databaseUrl: 'postgres://u:p@h/db', token: 't' })
+  })
+
+  it('uma edição substitui só o campo que mudou, sem abrir os outros', () => {
+    const antes = sealSecretFields(CHAVES.publicKey, { databaseUrl: 'postgres://a', bucketAccessKeyId: 'k1' })
+    const depois = mergeSealedFields(CHAVES.publicKey, antes, { bucketAccessKeyId: 'k2', bucketSecretAccessKey: 's2' })
+    expect(openSecrets(CHAVES.privateKey, depois)).toEqual({
+      databaseUrl: 'postgres://a',
+      bucketAccessKeyId: 'k2',
+      bucketSecretAccessKey: 's2',
+    })
+  })
+
+  it('apaga campos do v2 sem abrir os outros', () => {
+    const antes = sealSecretFields(CHAVES.publicKey, { databaseUrl: 'postgres://a', bucketAccessKeyId: 'k', bucketSecretAccessKey: 's' })
+    const depois = mergeSealedFields(CHAVES.publicKey, antes, {}, ['bucketAccessKeyId', 'bucketSecretAccessKey'])
+    expect(openSecrets(CHAVES.privateKey, depois)).toEqual({ databaseUrl: 'postgres://a' })
+  })
+
+  it('apagar por cima de um v1 não faz voltar a chave antiga', () => {
+    const antigo = sealSecrets(CHAVES.publicKey, { databaseUrl: 'postgres://a', bucketAccessKeyId: 'k1', bucketSecretAccessKey: 's1' })
+    const trocada = mergeSealedFields(CHAVES.publicKey, antigo, { bucketAccessKeyId: 'k2' })
+    const semBucket = mergeSealedFields(CHAVES.publicKey, trocada, {}, ['bucketAccessKeyId', 'bucketSecretAccessKey'])
+    expect(openSecrets(CHAVES.privateKey, semBucket)).toEqual({ databaseUrl: 'postgres://a' })
+    const nomes = sealedFieldNames(semBucket)
+    expect(nomes).toEqual({ names: [], removed: ['bucketAccessKeyId', 'bucketSecretAccessKey'], legacy: true })
+    // Voltar a pôr o bucket sem as chaves não passa: já não estão guardadas.
+    expect(
+      splitAndValidateEdit('postgres_bucket', { bucketEndpoint: 'https://x.r2.cloudflarestorage.com', bucketName: 'm' }, nomes).ok,
+    ).toBe(false)
+    // Com chaves novas, passa, e são essas que ficam.
+    const deVolta = mergeSealedFields(CHAVES.publicKey, semBucket, { bucketAccessKeyId: 'k3', bucketSecretAccessKey: 's3' })
+    expect(openSecrets(CHAVES.privateKey, deVolta)).toEqual({ databaseUrl: 'postgres://a', bucketAccessKeyId: 'k3', bucketSecretAccessKey: 's3' })
+  })
+
+  it('o worker ignora chaves do bucket sem endpoint nem nome', () => {
+    const s = { databaseUrl: 'postgres://a', bucketAccessKeyId: 'k', bucketSecretAccessKey: 's' }
+    const efetivas = effectiveSecrets('postgres_bucket', {}, s)
+    expect(efetivas).toEqual({ databaseUrl: 'postgres://a' })
+    expect(validateKind('postgres_bucket', {}, efetivas)).toEqual([])
+    expect(effectiveSecrets('postgres_bucket', { bucketName: 'm' }, s)).toEqual(s)
+  })
+
+  it('um segredo antigo (v1) fica por baixo e as alterações por cima', () => {
+    const antigo = sealSecrets(CHAVES.publicKey, { databaseUrl: 'postgres://antigo', token: 'velho' })
+    const editado = mergeSealedFields(CHAVES.publicKey, antigo, { token: 'novo' })
+    expect(sealedFieldNames(editado)).toEqual({ names: ['token'], removed: [], legacy: true })
+    expect(openSecrets(CHAVES.privateKey, editado)).toEqual({ databaseUrl: 'postgres://antigo', token: 'novo' })
+    // E o v1 continua a abrir sozinho.
+    expect(openSecrets(CHAVES.privateKey, antigo)).toEqual({ databaseUrl: 'postgres://antigo', token: 'velho' })
+  })
+})
+
+describe('validação de uma edição', () => {
+  it('os segredos vazios mantêm-se, e só os novos são devolvidos', () => {
+    const r = splitAndValidateEdit(
+      'postgres_bucket',
+      { bucketEndpoint: 'https://x.r2.cloudflarestorage.com', bucketName: 'media', bucketAccessKeyId: 'k', bucketSecretAccessKey: 's' },
+      { names: ['databaseUrl'], legacy: false },
+    )
+    expect(r).toEqual({
+      ok: true,
+      value: {
+        config: { bucketEndpoint: 'https://x.r2.cloudflarestorage.com', bucketName: 'media' },
+        secrets: { bucketAccessKeyId: 'k', bucketSecretAccessKey: 's' },
+      },
+    })
+  })
+
+  it('acrescentar o bucket sem as chaves não passa', () => {
+    const r = splitAndValidateEdit(
+      'postgres_bucket',
+      { bucketEndpoint: 'https://x.r2.cloudflarestorage.com', bucketName: 'media' },
+      { names: ['databaseUrl'], legacy: false },
+    )
+    expect(r.ok).toBe(false)
+  })
+
+  it('com as chaves já guardadas, mudar só o nome do bucket passa', () => {
+    const r = splitAndValidateEdit(
+      'postgres_bucket',
+      { bucketEndpoint: 'https://x.r2.cloudflarestorage.com', bucketName: 'outro' },
+      { names: ['databaseUrl', 'bucketAccessKeyId', 'bucketSecretAccessKey'], legacy: false },
+    )
+    expect(r.ok).toBe(true)
+  })
+
+  it('num segredo antigo, os campos contam como guardados', () => {
+    expect(splitAndValidateEdit('postgres_bucket', {}, { names: [], legacy: true }).ok).toBe(true)
+    // Mudar só o nome do bucket numa configuração antiga: as chaves podem
+    // estar guardadas, e o worker confere-o com os valores reais.
+    expect(
+      splitAndValidateEdit(
+        'postgres_bucket',
+        { bucketEndpoint: 'https://x.r2.cloudflarestorage.com', bucketName: 'outro' },
+        { names: [], legacy: true },
+      ).ok,
+    ).toBe(true)
+  })
+
+  it('chaves do bucket sem endpoint nem nome não passam, ao criar nem ao editar', () => {
+    const chaves = { databaseUrl: 'postgres://u:p@h/db', bucketAccessKeyId: 'k', bucketSecretAccessKey: 's' }
+    expect(splitAndValidate('postgres_bucket', chaves).ok).toBe(false)
+    expect(
+      splitAndValidateEdit('postgres_bucket', { bucketAccessKeyId: 'k', bucketSecretAccessKey: 's' }, { names: ['databaseUrl'], legacy: false }).ok,
+    ).toBe(false)
+  })
+
+  it('tirar o endpoint e o nome numa edição tira o bucket, mesmo com chaves guardadas', () => {
+    const guardadas = { names: ['databaseUrl', 'bucketAccessKeyId', 'bucketSecretAccessKey'], legacy: false }
+    expect(splitAndValidateEdit('postgres_bucket', {}, guardadas).ok).toBe(true)
+    expect(splitAndValidateEdit('postgres_bucket', {}, { names: [], legacy: true }).ok).toBe(true)
+  })
+
+  it('sem o segredo obrigatório e sem nada guardado, falha', () => {
+    expect(splitAndValidateEdit('postgres_bucket', {}, { names: [], legacy: false }).ok).toBe(false)
   })
 })
 

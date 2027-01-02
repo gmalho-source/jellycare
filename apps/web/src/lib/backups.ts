@@ -1,3 +1,4 @@
+import { sealedFieldNames } from '@jellycare/backups'
 import { schema } from '@jellycare/db'
 import { and, desc, eq, ne } from 'drizzle-orm'
 import { getDb } from './db'
@@ -5,9 +6,10 @@ import { getDb } from './db'
 /**
  * O que a secção «Cópias de segurança» mostra de um site sem WordPress.
  *
- * Nunca lê `sealed_secrets`: o painel não tem a chave para os abrir, e nem
- * os vai buscar à base de dados — o que não se lê não pode ir parar a uma
- * página por engano.
+ * De `sealed_secrets` só saem os **nomes** das credenciais guardadas, para o
+ * formulário de edição dizer «guardado» ao lado de cada campo. Os valores
+ * estão selados e o painel não os consegue abrir; e nem o texto selado sai
+ * daqui para a página.
  */
 
 export interface BackupRunView {
@@ -30,6 +32,11 @@ export interface BackupTargetView {
   enabled: boolean
   config: Record<string, string>
   hour: number
+  /** Nomes das credenciais guardadas; `legacyCredentials` quando não se conhecem. */
+  credenciaisGuardadas: string[]
+  /** Apagadas por cima de credenciais antigas: não contam como guardadas. */
+  credenciaisApagadas: string[]
+  legacyCredentials: boolean
   nextBackupAt: Date | null
   nextRestoreTestAt: Date | null
   ultimaCopia: BackupRunView | null
@@ -51,6 +58,7 @@ export async function getBackupTargets(siteId: string): Promise<BackupTargetView
       enabled: schema.backupTargets.enabled,
       config: schema.backupTargets.config,
       hour: schema.backupTargets.hour,
+      sealedSecrets: schema.backupTargets.sealedSecrets,
       nextBackupAt: schema.backupTargets.nextBackupAt,
       nextRestoreTestAt: schema.backupTargets.nextRestoreTestAt,
     })
@@ -79,8 +87,13 @@ export async function getBackupTargets(siteId: string): Promise<BackupTargetView
           .where(and(doAlvo, eq(schema.backupRuns.kind, 'restore_test'), ne(schema.backupRuns.status, 'running')))
           .orderBy(recentes).limit(1),
       ])
+      const { sealedSecrets, ...visivel } = alvo
+      const { names, removed, legacy } = sealedFieldNames(sealedSecrets)
       return {
-        ...alvo,
+        ...visivel,
+        credenciaisGuardadas: names,
+        credenciaisApagadas: removed,
+        legacyCredentials: legacy,
         config: alvo.config as Record<string, string>,
         ultimaCopia: ultimaCopia ?? null,
         ultimaCopiaBoa: ultimaCopiaBoa ?? null,

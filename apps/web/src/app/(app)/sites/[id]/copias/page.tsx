@@ -11,7 +11,7 @@ import {
   runBackupNowAction,
   setBackupTargetEnabledAction,
 } from '../../../backup-actions'
-import { BackupTargetForm } from './backup-target-form'
+import { BackupTargetForm, EditarAlvo } from './backup-target-form'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,7 +43,13 @@ export default async function CopiasPage({ params }: { params: Promise<{ id: str
       {dashboard?.backups && <BackupMetrics snapshot={dashboard.backups} />}
 
       {alvos.map((alvo) => (
-        <AlvoCard key={alvo.id} alvo={alvo} gerivel={gerivel} />
+        <AlvoCard
+          key={alvo.id}
+          alvo={alvo}
+          gerivel={gerivel}
+          siteId={id}
+          cofreConfigurado={Boolean(process.env.JELLYCARE_BACKUP_PUBLIC_KEY)}
+        />
       ))}
 
       {!dashboard?.backups && alvos.length === 0 && !gerivel && (
@@ -93,7 +99,17 @@ function Estado({ run, vazio }: { run: BackupRunView | null; vazio: string }) {
   )
 }
 
-function AlvoCard({ alvo, gerivel }: { alvo: BackupTargetView; gerivel: boolean }) {
+function AlvoCard({
+  alvo,
+  gerivel,
+  siteId,
+  cofreConfigurado,
+}: {
+  alvo: BackupTargetView
+  gerivel: boolean
+  siteId: string
+  cofreConfigurado: boolean
+}) {
   const tipo = isBackupKind(alvo.kind) ? BACKUP_KINDS[alvo.kind].label : alvo.kind
   const verificacoes = (alvo.ultimoRestauro?.details.checks ?? []) as { name: string; ok: boolean; detail: string }[]
   return (
@@ -145,7 +161,9 @@ function AlvoCard({ alvo, gerivel }: { alvo: BackupTargetView; gerivel: boolean 
           <p className="text-xs text-ink-400">Tamanho e ficheiros</p>
           <p className="mt-1">
             {formatBytes(alvo.ultimaCopiaBoa?.totalBytes ?? null)}
-            {alvo.ultimaCopiaBoa?.fileCount ? ` · ${alvo.ultimaCopiaBoa.fileCount.toLocaleString('pt-PT')} ficheiros` : ''}
+            {alvo.ultimaCopiaBoa?.fileCount
+              ? ` · ${alvo.ultimaCopiaBoa.fileCount.toLocaleString('pt-PT')} ${alvo.ultimaCopiaBoa.fileCount === 1 ? 'ficheiro' : 'ficheiros'}`
+              : ''}
           </p>
           <p className="mt-1 text-xs text-ink-400">
             {tipo}
@@ -157,6 +175,25 @@ function AlvoCard({ alvo, gerivel }: { alvo: BackupTargetView; gerivel: boolean 
           </p>
         </div>
       </div>
+
+      {gerivel && isBackupKind(alvo.kind) && (
+        <div className="flex flex-wrap border-t border-ink-100 px-5 py-3">
+          <EditarAlvo
+            siteId={siteId}
+            cofreConfigurado={cofreConfigurado}
+            edicao={{
+              targetId: alvo.id,
+              kind: alvo.kind,
+              label: alvo.label,
+              hour: alvo.hour,
+              config: alvo.config,
+              credenciaisGuardadas: alvo.credenciaisGuardadas,
+              credenciaisApagadas: alvo.credenciaisApagadas,
+              legacy: alvo.legacyCredentials,
+            }}
+          />
+        </div>
+      )}
 
       {alvo.recentes.length > 0 && (
         <details className="border-t border-ink-100 px-5 py-3 text-sm">

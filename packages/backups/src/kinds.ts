@@ -115,6 +115,81 @@ export function splitAndValidate(
   return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { config, secrets } }
 }
 
+/**
+ * Validação de uma edição. Os campos de segredo vazios ficam como estavam:
+ * conta-se que existem se o segredo selado os tem (`existing.names`), ou se
+ * é um segredo antigo cujos nomes não se conhecem (`existing.legacy`).
+ *
+ * Devolve só os segredos **novos**, para o painel os selar por cima dos
+ * existentes com `mergeSealedFields`.
+ */
+export function splitAndValidateEdit(
+  kind: BackupKind,
+  input: Record<string, string | undefined>,
+  existing: { names: string[]; removed?: string[]; legacy: boolean },
+): { ok: true; value: SplitInput } | { ok: false; errors: string[] } {
+  const definicao = BACKUP_KINDS[kind]
+  const config: Record<string, string> = {}
+  const secrets: Record<string, string> = {}
+  const paraValidar: Record<string, string> = {}
+  const errors: string[] = []
+  const existentes = new Set(existing.names)
+  const apagados = new Set(existing.removed ?? [])
+  // As chaves do bucket já guardadas só contam quando o bucket fica
+  // configurado (endpoint ou nome). Assim, tirar o endpoint e o nome numa
+  // edição tira o bucket, sem as chaves antigas dispararem a regra dos
+  // quatro campos; e chaves novas sem endpoint nem nome continuam a dar erro.
+  const bucketConfigurado = Boolean((input.bucketEndpoint ?? '').trim() || (input.bucketName ?? '').trim())
+  const chaveDoBucket = (nome: string) => nome === 'bucketAccessKeyId' || nome === 'bucketSecretAccessKey'
+
+  for (const campo of definicao.fields) {
+    const valor = (input[campo.name] ?? '').trim()
+    if (campo.secret) {
+      if (valor) {
+        secrets[campo.name] = campo.multiline ? `${valor}\n` : valor
+        paraValidar[campo.name] = valor
+      } else if (
+        (existentes.has(campo.name) || (existing.legacy && !apagados.has(campo.name))) &&
+        (!chaveDoBucket(campo.name) || bucketConfigurado)
+      ) {
+        // Num segredo antigo não se sabe que campos há: conta-se que estão lá.
+        // Se faltar algum, o worker valida com os valores reais e a cópia
+        // seguinte falha a dizer exatamente o quê.
+        // Mantém-se. Um valor de marcação só para as regras entre campos;
+        // o da base de dados tem a forma de um URL, porque a regra o confere.
+        paraValidar[campo.name] = campo.name === 'databaseUrl' ? 'postgres://mantido' : 'mantido'
+      } else if (campo.required) {
+        errors.push(`Falta «${campo.label}».`)
+      }
+    } else {
+      if (campo.required && !valor) errors.push(`Falta «${campo.label}».`)
+      if (valor) config[campo.name] = valor
+    }
+  }
+
+  errors.push(...validateKind(kind, config, paraValidar))
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { config, secrets } }
+}
+
+/**
+ * As credenciais que o worker usa de facto. Chaves do bucket sem endpoint nem
+ * nome são restos de uma edição que tirou o bucket — numa configuração
+ * antiga, o painel não as consegue separar do bloco selado — e ignoram-se.
+ * Ao criar, o painel recusa chaves sem endpoint; isto não abre essa porta.
+ */
+export function effectiveSecrets(
+  kind: BackupKind,
+  config: Record<string, string>,
+  secrets: Record<string, string>,
+): Record<string, string> {
+  if (kind !== 'postgres_bucket' || config.bucketEndpoint || config.bucketName) return secrets
+  const { bucketAccessKeyId: _a, bucketSecretAccessKey: _s, ...resto } = secrets
+  return resto
+}
+
+/** Nomes das chaves do bucket, para a edição as apagar quando o bucket sai. */
+export const BUCKET_SECRET_FIELDS = ['bucketAccessKeyId', 'bucketSecretAccessKey'] as const
+
 /** As regras que dependem de mais do que um campo. */
 export function validateKind(
   kind: BackupKind,
@@ -127,8 +202,7 @@ export function validateKind(
       errors.push('O URL da base de dados tem de começar por postgres://.')
     }
     const partes = [config.bucketEndpoint, config.bucketName, secrets.bucketAccessKeyId, secrets.bucketSecretAccessKey]
-    const algum = partes.some(Boolean)
-    if (algum && !partes.every(Boolean)) {
+    if (partes.some(Boolean) && !partes.every(Boolean)) {
       errors.push('Para copiar o bucket são precisos o endpoint, o nome e as duas chaves.')
     }
     if (config.bucketEndpoint && !config.bucketEndpoint.startsWith('https://')) {

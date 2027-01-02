@@ -148,6 +148,20 @@ O snapshot traz `database/database.sql` (carregar com `psql` ou `mysql`),
 Remover um alvo no painel **não apaga as cópias** no bucket. Para as apagar de
 vez, apaga-se a pasta `<siteId>/<alvoId>` no B2.
 
+## Editar uma configuração
+
+O botão «Editar» de cada cópia muda o nome, a hora, os campos visíveis e as
+credenciais. O tipo não muda: para outro tipo, remove-se e cria-se outra.
+
+O painel não consegue ler as credenciais guardadas (só o worker tem a chave
+privada). Para uma edição poder trocar só uma delas, são seladas **campo a
+campo** (formato v2: um JSON com o nome de cada campo à vista e o valor
+selado). Na edição, um campo de credencial em branco mantém o que lá estava;
+o painel sela as novas por cima sem abrir as outras (`mergeSealedFields`).
+As configurações guardadas antes disto (formato v1, um só bloco) continuam a
+funcionar: ficam por baixo, e as alterações por cima. Guardar uma edição
+agenda uma cópia para já, para confirmar que a configuração nova funciona.
+
 ## Versão do pg_dump
 
 A imagem traz o `pg_dump` 18 (`apps/backup/Dockerfile`). Exporta de qualquer

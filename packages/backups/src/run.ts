@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BackupKind } from './kinds.js'
-import { validateKind } from './kinds.js'
+import { effectiveSecrets, validateKind } from './kinds.js'
 import { run } from './process.js'
 import { DEFAULT_RETENTION, Restic, type RepositoryLocation } from './restic.js'
 import {
@@ -58,7 +58,8 @@ const PREPARADORES: Record<BackupKind, (ctx: RunnerContext) => Promise<Prepared>
  * A retenção corre depois de uma cópia bem-sucedida e nunca antes: se a cópia
  * de hoje falhar, as antigas ficam todas onde estão.
  */
-export async function runBackup(job: BackupJob): Promise<BackupOutcome> {
+export async function runBackup(entrada: BackupJob): Promise<BackupOutcome> {
+  const job = { ...entrada, secrets: effectiveSecrets(entrada.kind, entrada.config, entrada.secrets) }
   const erros = validateKind(job.kind, job.config, job.secrets)
   if (erros.length > 0) throw new Error(`Configuração inválida: ${erros.join(' ')}`)
 
