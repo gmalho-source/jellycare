@@ -1,6 +1,7 @@
 'use server'
 
 import {
+  BUCKET_SECRET_FIELDS,
   isBackupKind,
   mergeSealedFields,
   sealSecretFields,
@@ -139,7 +140,13 @@ export async function updateBackupTargetAction(
     .set({
       label,
       config: resultado.value.config,
-      sealedSecrets: mergeSealedFields(chavePublica, alvo.sealedSecrets, resultado.value.secrets),
+      // Sem endpoint nem nome, o bucket sai, e as chaves dele também.
+      sealedSecrets: mergeSealedFields(
+        chavePublica,
+        alvo.sealedSecrets,
+        resultado.value.secrets,
+        resultado.value.config.bucketEndpoint || resultado.value.config.bucketName ? [] : BUCKET_SECRET_FIELDS,
+      ),
       hour: Number.isInteger(hora) && hora >= 0 && hora <= 23 ? hora : 3,
       updatedAt: new Date(),
       // Uma cópia já, para confirmar que as credenciais novas funcionam.

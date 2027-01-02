@@ -104,12 +104,17 @@ export function mergeSealedFields(
   publicKeyPem: string,
   existing: string | null,
   changes: Record<string, string>,
+  /** Campos a apagar. Só os do formato v2; num bloco v1 não se consegue. */
+  remove: readonly string[] = [],
 ): string {
   const fields: Record<string, string> = {}
   if (existing) {
     const v2 = parseV2(existing)
     if (v2) Object.assign(fields, v2.fields)
     else fields[BASE] = existing
+  }
+  for (const nome of remove) {
+    if (nome !== BASE) delete fields[nome]
   }
   for (const [nome, valor] of Object.entries(changes)) {
     if (nome === BASE) continue

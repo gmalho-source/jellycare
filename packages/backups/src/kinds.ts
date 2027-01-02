@@ -134,6 +134,12 @@ export function splitAndValidateEdit(
   const paraValidar: Record<string, string> = {}
   const errors: string[] = []
   const existentes = new Set(existing.names)
+  // As chaves do bucket já guardadas só contam quando o bucket fica
+  // configurado (endpoint ou nome). Assim, tirar o endpoint e o nome numa
+  // edição tira o bucket, sem as chaves antigas dispararem a regra dos
+  // quatro campos; e chaves novas sem endpoint nem nome continuam a dar erro.
+  const bucketConfigurado = Boolean((input.bucketEndpoint ?? '').trim() || (input.bucketName ?? '').trim())
+  const chaveDoBucket = (nome: string) => nome === 'bucketAccessKeyId' || nome === 'bucketSecretAccessKey'
 
   for (const campo of definicao.fields) {
     const valor = (input[campo.name] ?? '').trim()
@@ -141,7 +147,7 @@ export function splitAndValidateEdit(
       if (valor) {
         secrets[campo.name] = campo.multiline ? `${valor}\n` : valor
         paraValidar[campo.name] = valor
-      } else if (existentes.has(campo.name) || existing.legacy) {
+      } else if ((existentes.has(campo.name) || existing.legacy) && (!chaveDoBucket(campo.name) || bucketConfigurado)) {
         // Num segredo antigo não se sabe que campos há: conta-se que estão lá.
         // Se faltar algum, o worker valida com os valores reais e a cópia
         // seguinte falha a dizer exatamente o quê.
@@ -161,6 +167,25 @@ export function splitAndValidateEdit(
   return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { config, secrets } }
 }
 
+/**
+ * As credenciais que o worker usa de facto. Chaves do bucket sem endpoint nem
+ * nome são restos de uma edição que tirou o bucket — numa configuração
+ * antiga, o painel não as consegue separar do bloco selado — e ignoram-se.
+ * Ao criar, o painel recusa chaves sem endpoint; isto não abre essa porta.
+ */
+export function effectiveSecrets(
+  kind: BackupKind,
+  config: Record<string, string>,
+  secrets: Record<string, string>,
+): Record<string, string> {
+  if (kind !== 'postgres_bucket' || config.bucketEndpoint || config.bucketName) return secrets
+  const { bucketAccessKeyId: _a, bucketSecretAccessKey: _s, ...resto } = secrets
+  return resto
+}
+
+/** Nomes das chaves do bucket, para a edição as apagar quando o bucket sai. */
+export const BUCKET_SECRET_FIELDS = ['bucketAccessKeyId', 'bucketSecretAccessKey'] as const
+
 /** As regras que dependem de mais do que um campo. */
 export function validateKind(
   kind: BackupKind,
@@ -172,11 +197,8 @@ export function validateKind(
     if (secrets.databaseUrl && !/^postgres(ql)?:\/\//.test(secrets.databaseUrl)) {
       errors.push('O URL da base de dados tem de começar por postgres://.')
     }
-    // O bucket conta como configurado quando há endpoint ou nome. Chaves
-    // sozinhas, que ficaram de uma edição em que se tirou o bucket, não
-    // contam e são ignoradas.
     const partes = [config.bucketEndpoint, config.bucketName, secrets.bucketAccessKeyId, secrets.bucketSecretAccessKey]
-    if ((config.bucketEndpoint || config.bucketName) && !partes.every(Boolean)) {
+    if (partes.some(Boolean) && !partes.every(Boolean)) {
       errors.push('Para copiar o bucket são precisos o endpoint, o nome e as duas chaves.')
     }
     if (config.bucketEndpoint && !config.bucketEndpoint.startsWith('https://')) {

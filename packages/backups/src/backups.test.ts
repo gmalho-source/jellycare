@@ -8,6 +8,8 @@ import {
   generateBackupKeyPair,
   gitAuthEnv,
   libpqEnv,
+  effectiveSecrets,
+  validateKind,
   mergeSealedFields,
   sealSecretFields,
   sealedFieldNames,
@@ -90,6 +92,20 @@ describe('cofre campo a campo (v2)', () => {
     })
   })
 
+  it('apaga campos do v2 sem abrir os outros', () => {
+    const antes = sealSecretFields(CHAVES.publicKey, { databaseUrl: 'postgres://a', bucketAccessKeyId: 'k', bucketSecretAccessKey: 's' })
+    const depois = mergeSealedFields(CHAVES.publicKey, antes, {}, ['bucketAccessKeyId', 'bucketSecretAccessKey'])
+    expect(openSecrets(CHAVES.privateKey, depois)).toEqual({ databaseUrl: 'postgres://a' })
+  })
+
+  it('o worker ignora chaves do bucket sem endpoint nem nome', () => {
+    const s = { databaseUrl: 'postgres://a', bucketAccessKeyId: 'k', bucketSecretAccessKey: 's' }
+    const efetivas = effectiveSecrets('postgres_bucket', {}, s)
+    expect(efetivas).toEqual({ databaseUrl: 'postgres://a' })
+    expect(validateKind('postgres_bucket', {}, efetivas)).toEqual([])
+    expect(effectiveSecrets('postgres_bucket', { bucketName: 'm' }, s)).toEqual(s)
+  })
+
   it('um segredo antigo (v1) fica por baixo e as alterações por cima', () => {
     const antigo = sealSecrets(CHAVES.publicKey, { databaseUrl: 'postgres://antigo', token: 'velho' })
     const editado = mergeSealedFields(CHAVES.publicKey, antigo, { token: 'novo' })
@@ -145,6 +161,20 @@ describe('validação de uma edição', () => {
         { names: [], legacy: true },
       ).ok,
     ).toBe(true)
+  })
+
+  it('chaves do bucket sem endpoint nem nome não passam, ao criar nem ao editar', () => {
+    const chaves = { databaseUrl: 'postgres://u:p@h/db', bucketAccessKeyId: 'k', bucketSecretAccessKey: 's' }
+    expect(splitAndValidate('postgres_bucket', chaves).ok).toBe(false)
+    expect(
+      splitAndValidateEdit('postgres_bucket', { bucketAccessKeyId: 'k', bucketSecretAccessKey: 's' }, { names: ['databaseUrl'], legacy: false }).ok,
+    ).toBe(false)
+  })
+
+  it('tirar o endpoint e o nome numa edição tira o bucket, mesmo com chaves guardadas', () => {
+    const guardadas = { names: ['databaseUrl', 'bucketAccessKeyId', 'bucketSecretAccessKey'], legacy: false }
+    expect(splitAndValidateEdit('postgres_bucket', {}, guardadas).ok).toBe(true)
+    expect(splitAndValidateEdit('postgres_bucket', {}, { names: [], legacy: true }).ok).toBe(true)
   })
 
   it('sem o segredo obrigatório e sem nada guardado, falha', () => {
