@@ -17,15 +17,18 @@ RUN pnpm deploy --legacy --filter=@jellycare/backup --prod /prod/backup
 
 FROM base AS runtime
 # O pg_dump tem de ser da mesma versão principal do servidor ou mais recente:
-# um pg_dump 15 recusa um Postgres 16. O da Debian é o 15, por isso vem do
-# repositório oficial do PostgreSQL, na versão 17, que lê do 12 ao 17.
+# um pg_dump 17 recusa um Postgres 18 («server version mismatch»), e foi assim
+# que a primeira cópia da Scallent falhou — o Neon já a tem no 18. O da Debian
+# é o 15, por isso vem do repositório oficial do PostgreSQL, na versão mais
+# recente (18), que exporta de todas as anteriores. Quando um cliente passar
+# a um Postgres mais novo, sobe-se aqui.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
   && install -d /usr/share/postgresql-common/pgdg \
   && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
   && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
   && apt-get update \
-  && apt-get install -y --no-install-recommends postgresql-client-17 restic rclone openssh-client sshpass git \
+  && apt-get install -y --no-install-recommends postgresql-client-18 restic rclone openssh-client sshpass git \
   && apt-get purge -y curl gnupg && apt-get autoremove -y \
   && rm -rf /var/lib/apt/lists/*
 

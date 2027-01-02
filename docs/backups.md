@@ -148,6 +148,13 @@ O snapshot traz `database/database.sql` (carregar com `psql` ou `mysql`),
 Remover um alvo no painel **não apaga as cópias** no bucket. Para as apagar de
 vez, apaga-se a pasta `<siteId>/<alvoId>` no B2.
 
+## Versão do pg_dump
+
+A imagem traz o `pg_dump` 18 (`apps/backup/Dockerfile`). Exporta de qualquer
+Postgres até ao 18, mas recusa um servidor mais recente («server version
+mismatch»). Quando um cliente passar a um Postgres mais novo, sobe-se o pacote
+`postgresql-client-N` no Dockerfile e faz-se deploy.
+
 ## Limitações desta versão
 
 - Os problemas das cópias aparecem no painel, em «Problemas» e no relatório,
